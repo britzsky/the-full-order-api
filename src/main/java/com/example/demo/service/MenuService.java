@@ -1,7 +1,12 @@
 package com.example.demo.service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -139,12 +144,101 @@ public class MenuService {
 		}
 	}
 
-	// 본사 메뉴의 거래처 기준 예상 원가(식단표 편집기에서 본사 메뉴 선택용)
+	/**
+	 * 본사 메뉴의 거래처 기준 예상 1인 원가(식단표 편집기에서 본사 메뉴 선택용). 응답은 예전 한 쿼리와 같다:
+	 * menu_id, menu_cost_complete(1/0), 다 계산되면 menu_cost_per_person(소수 4자리), 없으면 빠짐, menu_cost_reason('레시피 없음' 또는 '식재료: 단가 미등록, …').
+	 * 2026-11-30: 레시피 3만 줄에 판가 하위 쿼리를 붙인 한 쿼리가 운영 MariaDB에서 60초를 넘겨(504) 단가 두 조회 + 레시피 줄 조회로 나눴다.
+	 * 1인 원가 = 1인 사용량 × (거래처 식재료 단가 → 공급사 판가 → 본사 표준 단가 중 레시피 단위로 바꿀 수 있는 첫 값). 검토 필요 줄(review_flag≠0)은 단가 없음.
+	 */
 	public List<Map<String, Object>> HqMenuCosts(Map<String, Object> paramMap) {
 		Object account = paramMap.get("account_id");
 		if (account == null || account.toString().isBlank())
 			throw new IllegalArgumentException("거래처 선택 요망");
-		return menuMapper.HqMenuCosts(paramMap);
+		Map<Object, Map<String, Object>> accountCosts = new HashMap<>();
+		for (Map<String, Object> row : menuMapper.hqAccountUnitCosts(paramMap))
+			accountCosts.put(row.get("ingredient_id"), row);
+		Map<Object, Map<String, Object>> ingredientCosts = new HashMap<>();
+		for (Map<String, Object> row : menuMapper.hqIngredientUnitCosts(paramMap))
+			ingredientCosts.put(row.get("ingredient_id"), row);
+
+		Map<Object, HqMenuCost> menus = new LinkedHashMap<>();
+		for (Map<String, Object> line : menuMapper.hqMenuRecipeLines(paramMap)) {
+			HqMenuCost menu = menus.computeIfAbsent(line.get("menu_id"), id -> new HqMenuCost());
+			Object ingredientId = line.get("ingredient_id");
+			if (ingredientId != null)
+				menu.ingredientLines++;
+			BigDecimal cost = hqLineCost(line, accountCosts.get(ingredientId), ingredientCosts.get(ingredientId));
+			if (cost != null) {
+				menu.costLines++;
+				menu.sum = menu.sum.add(cost);
+			} else if (line.get("ingredient_name") != null) {
+				menu.missing.add(line.get("ingredient_name") + ": 단가 미등록");
+			}
+		}
+		List<Map<String, Object>> result = new ArrayList<>(menus.size());
+		menus.forEach((menuId, menu) -> {
+			boolean complete = menu.ingredientLines > 0 && menu.costLines == menu.ingredientLines;
+			Map<String, Object> row = new LinkedHashMap<>();
+			row.put("menu_id", menuId);
+			if (complete)
+				row.put("menu_cost_per_person", menu.sum.setScale(4, RoundingMode.HALF_UP));
+			row.put("menu_cost_complete", complete ? 1 : 0);
+			if (menu.ingredientLines == 0)
+				row.put("menu_cost_reason", "레시피 없음");
+			else if (!menu.missing.isEmpty())
+				row.put("menu_cost_reason", String.join(", ", menu.missing));
+			result.add(row);
+		});
+		return result;
+	}
+
+	private static final class HqMenuCost {
+		int ingredientLines;
+		int costLines;
+		BigDecimal sum = BigDecimal.ZERO;
+		final List<String> missing = new ArrayList<>();
+	}
+
+	/** 레시피 한 줄의 1인 원가. 거래처 식재료 단가 → 공급사 판가 → 본사 표준 단가(0보다 클 때) 중 단위를 바꿀 수 있는 첫 값 × 1인 사용량. */
+	static BigDecimal hqLineCost(Map<String, Object> line, Map<String, Object> accountCost, Map<String, Object> ingredientCost) {
+		Object flag = line.get("review_flag");
+		BigDecimal qty = decimalOrNull(line.get("qty_per_person"));
+		if (qty == null || !(flag instanceof Number number && number.intValue() == 0 || Boolean.FALSE.equals(flag)))
+			return null;
+		Object unit = line.get("base_unit");
+		BigDecimal unitCost = null;
+		if (accountCost != null)
+			unitCost = converted(decimalOrNull(accountCost.get("unit_cost")), accountCost.get("base_unit"), unit);
+		if (unitCost == null && ingredientCost != null)
+			unitCost = converted(decimalOrNull(ingredientCost.get("supplier_cost")), ingredientCost.get("price_unit"), unit);
+		if (unitCost == null && ingredientCost != null) {
+			BigDecimal standard = decimalOrNull(ingredientCost.get("standard_unit_cost"));
+			if (standard != null && standard.signum() > 0)
+				unitCost = converted(standard, ingredientCost.get("base_unit"), unit);
+		}
+		return unitCost == null ? null : qty.multiply(unitCost);
+	}
+
+	/** MenuMapper.xml unitCostFactor와 같은 환산: 같은 단위 1, kg→g·l→ml 0.001, g→kg·ml→l 1000, 그 밖·단위 없음은 환산 불가(null). */
+	static BigDecimal converted(BigDecimal cost, Object fromUnit, Object toUnit) {
+		if (cost == null || fromUnit == null || toUnit == null)
+			return null;
+		String from = fromUnit.toString().toLowerCase(Locale.ROOT), to = toUnit.toString().toLowerCase(Locale.ROOT);
+		if (from.equals(to))
+			return cost;
+		if (from.equals("kg") && to.equals("g") || from.equals("l") && to.equals("ml"))
+			return cost.multiply(new BigDecimal("0.001"));
+		if (from.equals("g") && to.equals("kg") || from.equals("ml") && to.equals("l"))
+			return cost.multiply(new BigDecimal("1000"));
+		return null;
+	}
+
+	private static BigDecimal decimalOrNull(Object value) {
+		if (value == null)
+			return null;
+		if (value instanceof BigDecimal decimal)
+			return decimal;
+		return new BigDecimal(value.toString());
 	}
 
 	// 나만의 메뉴 조회 (본사 메뉴. 주인은 FavoriteOwner가 채운 favorite_owner_*)

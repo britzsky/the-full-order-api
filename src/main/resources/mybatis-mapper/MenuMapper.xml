@@ -448,57 +448,53 @@
    ELSE 0 END)</sql>
 
  <!--
-   본사 메뉴의 이 거래처 기준 예상 1인 원가(식단표 편집에서 본사 메뉴를 고를 때 식단가와 비교용).
-   거래처 메뉴로 이미 있는 메뉴는 거래처 레시피로(AccountMenuList와 같음), 아니면 본사 레시피 × 거래처 식재료 단가
-   (거래처 식재료가 아직 없으면 본사 표준 단가). 단가가 하나라도 없으면 menu_cost_per_person은 NULL, 이유는 menu_cost_reason.
+   본사 메뉴의 이 거래처 기준 예상 1인 원가(식단표 편집에서 본사 메뉴를 고를 때 식단가와 비교용) — 세 조회로 나눠 MenuService.HqMenuCosts가 합친다.
+   예전 한 쿼리(레시피 3만 줄에 판가 하위 쿼리를 붙인 것)는 운영 MariaDB에서 60초를 넘겨 504(2026-11-30, 로컬 MySQL은 0.6초).
+   단가 = 거래처 식재료 단가(accountIngredientPlanningPrices) → 이 거래처 사업장에서 파는, 이 식재료로 지정된 공급사 상품 판가(사업장 → 공통) → 본사 표준 단가.
+   단가 계산(나눗셈 포함)은 SQL에 그대로 두고, Java는 1인 사용량 × 단가 × 단위 환산과 합계만 한다.
  -->
- <select id="HqMenuCosts" parameterType="map" resultType="hashmap">
-  SELECT m.menu_id,
-         CASE WHEN COUNT(r.ingredient_id)&gt;0 AND COUNT(r.cost)=COUNT(r.ingredient_id) THEN ROUND(SUM(r.cost),4) END menu_cost_per_person,
-         CASE WHEN COUNT(r.ingredient_id)&gt;0 AND COUNT(r.cost)=COUNT(r.ingredient_id) THEN 1 ELSE 0 END menu_cost_complete,
-         CASE WHEN COUNT(r.ingredient_id)=0 THEN '레시피 없음'
-              ELSE GROUP_CONCAT(CASE WHEN r.cost IS NULL THEN CONCAT(r.ingredient_name,': 단가 미등록') END SEPARATOR ', ') END menu_cost_reason
+ <!-- 1) 이 거래처 식재료 단가(거래처 식재료 수만큼) -->
+ <select id="hqAccountUnitCosts" parameterType="map" resultType="hashmap">
+  SELECT pp.ingredient_id,pp.base_unit,pp.unit_cost
+    FROM (<include refid="com.example.demo.mapper.MenuMapper.accountIngredientPlanningPrices"/>) pp
+   WHERE pp.account_id=#{account_id} AND pp.unit_cost IS NOT NULL
+ </select>
+ <!-- 2) 본사 식재료별 공급사 판가·표준 단가(본사 식재료 수만큼, 판가는 식재료마다 한 번) -->
+ <select id="hqIngredientUnitCosts" parameterType="map" resultType="hashmap">
+  SELECT q.ingredient_id,q.base_unit,q.standard_unit_cost,pr.base_unit price_unit,
+         COALESCE(
+           (SELECT h.purchase_price FROM tb_supplier_account_site a <include refid="com.example.demo.mapper.MenuMapper.priceSiteJoin"><property name="site" value="a"/></include>
+              JOIN tb_supplier_site_product_offer o ON o.supplier_site_id=<include refid="com.example.demo.mapper.MenuMapper.priceSiteId"><property name="site" value="a"/></include>
+              JOIN tb_supplier_site_product_price h ON h.supplier_offer_id=o.supplier_offer_id
+             WHERE a.account_id=#{account_id} AND a.active_yn='Y' AND o.active_yn='Y' AND o.supplier_product_id=q.price_product_id AND h.purchase_price&gt;0
+             ORDER BY <include refid="com.example.demo.mapper.MenuMapper.priceDistance"><property name="row" value="h"/></include>,h.effective_from DESC,h.supplier_price_id DESC LIMIT 1)
+             /NULLIF(pr.base_qty,0),
+           (SELECT h.purchase_price FROM tb_supplier_ingredient_price_history h
+             WHERE h.supplier_product_id=q.price_product_id AND h.purchase_price&gt;0
+             ORDER BY <include refid="com.example.demo.mapper.MenuMapper.priceDistance"><property name="row" value="h"/></include>,h.effective_from DESC,h.price_history_id DESC LIMIT 1)
+             /NULLIF(pr.base_qty,0)) supplier_cost
+    FROM (
+      SELECT im.ingredient_id,im.base_unit,im.standard_unit_cost,
+             (SELECT sp.supplier_product_id FROM tb_supplier_ingredient_product sp
+               WHERE sp.ingredient_id=im.ingredient_id AND sp.active_yn='Y'
+                 AND EXISTS(SELECT 1 FROM tb_supplier_account_site a <include refid="com.example.demo.mapper.MenuMapper.priceSiteJoin"><property name="site" value="a"/></include>
+                              JOIN tb_supplier_site_product_offer o ON o.supplier_site_id=<include refid="com.example.demo.mapper.MenuMapper.priceSiteId"><property name="site" value="a"/></include>
+                             WHERE a.account_id=#{account_id} AND a.active_yn='Y' AND o.active_yn='Y' AND o.supplier_product_id=sp.supplier_product_id)
+               ORDER BY sp.supplier_product_id LIMIT 1) price_product_id
+        FROM tb_ingredient_master im
+    ) q
+    LEFT JOIN tb_supplier_ingredient_product pr ON pr.supplier_product_id=q.price_product_id
+ </select>
+ <!-- 3) 이 거래처 메뉴가 아닌 본사 메뉴의 레시피 줄(레시피 없는 메뉴는 ingredient_id 없는 한 줄) -->
+ <select id="hqMenuRecipeLines" parameterType="map" resultType="hashmap">
+  SELECT m.menu_id,hr.ingredient_id,COALESCE(hi.ingredient_name_std,hr.ingredient_name_raw,hr.ingredient_id) ingredient_name,
+         hr.review_flag,hr.qty_per_person,hr.base_unit
     FROM tb_menu_master m
-    LEFT JOIN (
-      SELECT hr.menu_id,hr.ingredient_id,COALESCE(hi.ingredient_name_std,hr.ingredient_name_raw,hr.ingredient_id) ingredient_name,
-             CASE WHEN hr.review_flag=0 THEN hr.qty_per_person*COALESCE(
-               pp.unit_cost*<include refid="com.example.demo.mapper.MenuMapper.unitCostFactor"><property name="fromUnit" value="pp.base_unit"/><property name="toUnit" value="hr.base_unit"/></include>,
-               <!-- 거래처 식재료가 아직 없으면: 공급사 상품 마스터에 이 식재료로 지정되고 이 거래처 사업장에서 파는 상품의 사업장 판가 → 공통 판가 -->
-               COALESCE(ip.site_cost,ip.common_cost)*<include refid="com.example.demo.mapper.MenuMapper.unitCostFactor"><property name="fromUnit" value="ip.price_unit"/><property name="toUnit" value="hr.base_unit"/></include>,
-               CASE WHEN hi.standard_unit_cost&gt;0 THEN hi.standard_unit_cost*<include refid="com.example.demo.mapper.MenuMapper.unitCostFactor"><property name="fromUnit" value="hi.base_unit"/><property name="toUnit" value="hr.base_unit"/></include> END) END cost
-        FROM tb_recipe_detail hr
-        LEFT JOIN tb_ingredient_master hi ON hi.ingredient_id=hr.ingredient_id
-        LEFT JOIN (<include refid="com.example.demo.mapper.MenuMapper.accountIngredientPlanningPrices"/>) pp
-          ON pp.account_id=#{account_id} AND pp.ingredient_id=hr.ingredient_id
-        <!-- 판가는 레시피 줄(3만여 줄)마다가 아니라 본사 식재료마다 한 번만 찾는다 -->
-        LEFT JOIN (
-          SELECT q.ingredient_id,pr.base_unit price_unit,
-                 (SELECT h.purchase_price FROM tb_supplier_account_site a <include refid="com.example.demo.mapper.MenuMapper.priceSiteJoin"><property name="site" value="a"/></include>
-                    JOIN tb_supplier_site_product_offer o ON o.supplier_site_id=<include refid="com.example.demo.mapper.MenuMapper.priceSiteId"><property name="site" value="a"/></include>
-                    JOIN tb_supplier_site_product_price h ON h.supplier_offer_id=o.supplier_offer_id
-                   WHERE a.account_id=#{account_id} AND a.active_yn='Y' AND o.active_yn='Y' AND o.supplier_product_id=q.price_product_id AND h.purchase_price&gt;0
-                   ORDER BY <include refid="com.example.demo.mapper.MenuMapper.priceDistance"><property name="row" value="h"/></include>,h.effective_from DESC,h.supplier_price_id DESC LIMIT 1)
-                   /NULLIF(pr.base_qty,0) site_cost,
-                 (SELECT h.purchase_price FROM tb_supplier_ingredient_price_history h
-                   WHERE h.supplier_product_id=q.price_product_id AND h.purchase_price&gt;0
-                   ORDER BY <include refid="com.example.demo.mapper.MenuMapper.priceDistance"><property name="row" value="h"/></include>,h.effective_from DESC,h.price_history_id DESC LIMIT 1)
-                   /NULLIF(pr.base_qty,0) common_cost
-            FROM (
-              SELECT im.ingredient_id,
-                     (SELECT sp.supplier_product_id FROM tb_supplier_ingredient_product sp
-                       WHERE sp.ingredient_id=im.ingredient_id AND sp.active_yn='Y'
-                         AND EXISTS(SELECT 1 FROM tb_supplier_account_site a <include refid="com.example.demo.mapper.MenuMapper.priceSiteJoin"><property name="site" value="a"/></include>
-                                      JOIN tb_supplier_site_product_offer o ON o.supplier_site_id=<include refid="com.example.demo.mapper.MenuMapper.priceSiteId"><property name="site" value="a"/></include>
-                                     WHERE a.account_id=#{account_id} AND a.active_yn='Y' AND o.active_yn='Y' AND o.supplier_product_id=sp.supplier_product_id)
-                       ORDER BY sp.supplier_product_id LIMIT 1) price_product_id
-                FROM tb_ingredient_master im
-            ) q
-            LEFT JOIN tb_supplier_ingredient_product pr ON pr.supplier_product_id=q.price_product_id
-        ) ip ON ip.ingredient_id=hr.ingredient_id
-    ) r ON r.menu_id=m.menu_id
+    LEFT JOIN tb_recipe_detail hr ON hr.menu_id=m.menu_id
+    LEFT JOIN tb_ingredient_master hi ON hi.ingredient_id=hr.ingredient_id
    WHERE m.del_yn='N'
      AND NOT EXISTS(SELECT 1 FROM tb_account_menu_master am WHERE am.account_id=#{account_id} AND am.menu_id=m.menu_id AND am.del_yn='N')
-   GROUP BY m.menu_id
+   ORDER BY m.menu_id,hr.recipe_detail_id
  </select>
 
  <!-- 기준단가 화면: 한 거래처 식재료의 자동 단가(입고·본사 표준)와 직접 입력 단가 -->
