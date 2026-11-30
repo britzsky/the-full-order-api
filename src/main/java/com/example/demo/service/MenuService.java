@@ -10,6 +10,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,6 +19,7 @@ import com.example.demo.mapper.MenuMapper;
 
 @Service
 public class MenuService {
+	private static final Logger log = LoggerFactory.getLogger(MenuService.class);
 	private static final AtomicLong RECIPE_ID_SEQUENCE = new AtomicLong(System.currentTimeMillis());
 
 	MenuMapper menuMapper;
@@ -154,13 +157,16 @@ public class MenuService {
 		Object account = paramMap.get("account_id");
 		if (account == null || account.toString().isBlank())
 			throw new IllegalArgumentException("거래처 선택 요망");
+		long started = System.currentTimeMillis();
 		Map<Object, Map<String, Object>> accountCosts = new HashMap<>();
 		for (Map<String, Object> row : menuMapper.hqAccountUnitCosts(paramMap))
 			accountCosts.put(row.get("ingredient_id"), row);
+		long accountDone = System.currentTimeMillis();
 		Map<Object, Map<String, Object>> ingredientCosts = new HashMap<>();
 		for (Map<String, Object> row : menuMapper.hqIngredientUnitCosts(paramMap))
 			ingredientCosts.put(row.get("ingredient_id"), row);
 
+		long ingredientDone = System.currentTimeMillis();
 		Map<Object, HqMenuCost> menus = new LinkedHashMap<>();
 		for (Map<String, Object> line : menuMapper.hqMenuRecipeLines(paramMap)) {
 			HqMenuCost menu = menus.computeIfAbsent(line.get("menu_id"), id -> new HqMenuCost());
@@ -189,6 +195,11 @@ public class MenuService {
 				row.put("menu_cost_reason", String.join(", ", menu.missing));
 			result.add(row);
 		});
+		long finished = System.currentTimeMillis();
+		// 운영에서 어느 조회가 느린지 보려고 남긴다(2026-11-30, 80초 걸림)
+		log.info("HqMenuCosts account={} 거래처단가 {}ms({}건) 본사단가 {}ms({}건) 레시피·합계 {}ms(메뉴 {}건)", account,
+				accountDone - started, accountCosts.size(), ingredientDone - accountDone, ingredientCosts.size(),
+				finished - ingredientDone, result.size());
 		return result;
 	}
 

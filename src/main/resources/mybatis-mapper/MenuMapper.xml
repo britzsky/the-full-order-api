@@ -437,8 +437,11 @@
            ORDER BY l.received_date DESC,l.inventory_lot_id DESC LIMIT 1)
        WHERE ai.active_yn='Y'
        <if test="account_id != null and account_id != ''">AND ai.account_id=#{account_id}</if>
+       <!-- LIMIT: MariaDB가 이 파생 테이블을 바깥에 합치면(derived_merge) 하위 쿼리가 참조 수만큼 복제·재계산된다. 한 번만 계산해 두게 막는다(2026-11-30, MySQL은 원래 안 합침) -->
+       LIMIT 18446744073709551615
         ) q
         LEFT JOIN tb_supplier_ingredient_product pr ON pr.supplier_product_id=q.price_product_id
+       LIMIT 18446744073709551615
     ) c
  </sql>
 
@@ -482,6 +485,7 @@
                              WHERE a.account_id=#{account_id} AND a.active_yn='Y' AND o.active_yn='Y' AND o.supplier_product_id=sp.supplier_product_id)
                ORDER BY sp.supplier_product_id LIMIT 1) price_product_id
         FROM tb_ingredient_master im
+       LIMIT 18446744073709551615 <!-- 파생 테이블을 한 번만 계산(accountIngredientPlanningPrices 참고) -->
     ) q
     LEFT JOIN tb_supplier_ingredient_product pr ON pr.supplier_product_id=q.price_product_id
  </select>
