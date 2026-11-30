@@ -46,8 +46,13 @@ public interface MenuMapper {
 
 	List<Long> hqAccountPriceSiteIds(Map<String, Object> paramMap);
 
-	// price_site_ids = hqAccountPriceSiteIds 결과
-	List<Map<String, Object>> hqIngredientUnitCosts(Map<String, Object> paramMap);
+	List<Map<String, Object>> hqIngredientStandardCosts(Map<String, Object> paramMap);
+
+	// price_site_ids = hqAccountPriceSiteIds 결과(비어 있으면 부르지 않는다)
+	List<Map<String, Object>> hqIngredientPriceProducts(Map<String, Object> paramMap);
+
+	// price_site_ids, product_ids(비어 있으면 부르지 않는다)
+	List<Map<String, Object>> hqProductSupplierCosts(Map<String, Object> paramMap);
 
 	List<Map<String, Object>> hqMenuRecipeLines(Map<String, Object> paramMap);
 

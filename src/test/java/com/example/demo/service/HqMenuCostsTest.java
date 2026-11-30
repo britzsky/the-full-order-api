@@ -22,8 +22,19 @@ class HqMenuCostsTest {
 		return m;
 	}
 
+	/** ingredients 행의 price_unit·supplier_cost는 판가 사업장 1곳·상품(식재료 ID + "-P") 판가로 나눠 넣는다(매퍼 단계와 같은 모양) */
 	static List<Map<String, Object>> costs(List<Map<String, Object>> account, List<Map<String, Object>> ingredients, List<Map<String, Object>> lines) {
-		Map<String, List<Map<String, Object>>> data = Map.of("hqAccountUnitCosts", account, "hqIngredientUnitCosts", ingredients, "hqMenuRecipeLines", lines);
+		List<Map<String, Object>> standard = new ArrayList<>(), products = new ArrayList<>(), productCosts = new ArrayList<>();
+		for (Map<String, Object> i : ingredients) {
+			standard.add(row("ingredient_id", i.get("ingredient_id"), "base_unit", i.get("base_unit"), "standard_unit_cost", i.get("standard_unit_cost")));
+			if (i.containsKey("price_unit") || i.containsKey("supplier_cost")) {
+				String product = i.get("ingredient_id") + "-P";
+				products.add(row("ingredient_id", i.get("ingredient_id"), "price_product_id", product));
+				productCosts.add(row("supplier_product_id", product, "price_unit", i.get("price_unit"), "supplier_cost", i.get("supplier_cost")));
+			}
+		}
+		Map<String, Object> data = Map.of("hqAccountUnitCosts", account, "hqIngredientStandardCosts", standard, "hqAccountPriceSiteIds", List.of(1L),
+				"hqIngredientPriceProducts", products, "hqProductSupplierCosts", productCosts, "hqMenuRecipeLines", lines);
 		MenuMapper mapper = (MenuMapper) Proxy.newProxyInstance(MenuMapper.class.getClassLoader(), new Class<?>[] { MenuMapper.class },
 				(proxy, method, args) -> data.get(method.getName()));
 		return new MenuService(mapper, null, null).HqMenuCosts(new HashMap<>(Map.of("account_id", "A1")));

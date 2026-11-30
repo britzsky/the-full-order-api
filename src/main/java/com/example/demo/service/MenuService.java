@@ -153,6 +153,41 @@ public class MenuService {
 	 * 2026-11-30: 레시피 3만 줄에 판가 하위 쿼리를 붙인 한 쿼리가 운영 MariaDB에서 60초를 넘겨(504) 단가 두 조회 + 레시피 줄 조회로 나눴다.
 	 * 1인 원가 = 1인 사용량 × (거래처 식재료 단가 → 공급사 판가 → 본사 표준 단가 중 레시피 단위로 바꿀 수 있는 첫 값). 검토 필요 줄(review_flag≠0)은 단가 없음.
 	 */
+	/**
+	 * 본사 식재료별 표준 단가 + 공급사 판가(price_unit, supplier_cost). 판가는 이 거래처 판가 사업장에서 파는,
+	 * 이 식재료로 지정된 상품(ID 가장 작은 것)의 사업장 판가 → 공통 판가. 식재료마다 하위 쿼리로 찾지 않고 단계별로 한 번씩 조회한다(2026-11-30 운영 504).
+	 */
+	private Map<Object, Map<String, Object>> hqIngredientCosts(Map<String, Object> paramMap) {
+		Map<Object, Map<String, Object>> costs = new HashMap<>();
+		for (Map<String, Object> row : menuMapper.hqIngredientStandardCosts(paramMap))
+			costs.put(row.get("ingredient_id"), new HashMap<>(row));
+		List<Long> sites = menuMapper.hqAccountPriceSiteIds(paramMap);
+		if (sites == null || sites.isEmpty())
+			return costs;
+		Map<String, Object> query = new HashMap<>(paramMap);
+		query.put("price_site_ids", sites);
+		Map<String, Object> productOfIngredient = new HashMap<>();
+		for (Map<String, Object> row : menuMapper.hqIngredientPriceProducts(query))
+			productOfIngredient.put(String.valueOf(row.get("ingredient_id")), row.get("price_product_id"));
+		if (productOfIngredient.isEmpty())
+			return costs;
+		query.put("product_ids", new ArrayList<>(new java.util.LinkedHashSet<>(productOfIngredient.values())));
+		Map<String, Map<String, Object>> productCosts = new HashMap<>();
+		for (Map<String, Object> row : menuMapper.hqProductSupplierCosts(query))
+			productCosts.put(String.valueOf(row.get("supplier_product_id")), row);
+		costs.forEach((ingredientId, row) -> {
+			Object product = productOfIngredient.get(String.valueOf(ingredientId));
+			Map<String, Object> cost = product == null ? null : productCosts.get(String.valueOf(product));
+			if (cost == null)
+				return;
+			if (cost.get("price_unit") != null)
+				row.put("price_unit", cost.get("price_unit"));
+			if (cost.get("supplier_cost") != null)
+				row.put("supplier_cost", cost.get("supplier_cost"));
+		});
+		return costs;
+	}
+
 	public List<Map<String, Object>> HqMenuCosts(Map<String, Object> paramMap) {
 		Object account = paramMap.get("account_id");
 		if (account == null || account.toString().isBlank())
@@ -162,12 +197,7 @@ public class MenuService {
 		for (Map<String, Object> row : menuMapper.hqAccountUnitCosts(paramMap))
 			accountCosts.put(row.get("ingredient_id"), row);
 		long accountDone = System.currentTimeMillis();
-		Map<Object, Map<String, Object>> ingredientCosts = new HashMap<>();
-		Map<String, Object> ingredientQuery = new HashMap<>(paramMap);
-		List<Long> priceSites = menuMapper.hqAccountPriceSiteIds(paramMap);
-		ingredientQuery.put("price_site_ids", priceSites == null ? List.of() : priceSites);
-		for (Map<String, Object> row : menuMapper.hqIngredientUnitCosts(ingredientQuery))
-			ingredientCosts.put(row.get("ingredient_id"), row);
+		Map<Object, Map<String, Object>> ingredientCosts = hqIngredientCosts(paramMap);
 
 		long ingredientDone = System.currentTimeMillis();
 		Map<Object, HqMenuCost> menus = new LinkedHashMap<>();

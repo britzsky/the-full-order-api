@@ -468,35 +468,34 @@
     FROM tb_supplier_account_site a <include refid="com.example.demo.mapper.MenuMapper.priceSiteJoin"><property name="site" value="a"/></include>
    WHERE a.account_id=#{account_id} AND a.active_yn='Y'
  </select>
- <!-- 2) 본사 식재료별 공급사 판가·표준 단가(본사 식재료 수만큼). price_site_ids = 2-1 결과(비면 판가 없음) -->
- <select id="hqIngredientUnitCosts" parameterType="map" resultType="hashmap">
-  SELECT q.ingredient_id,q.base_unit,q.standard_unit_cost,pr.base_unit price_unit,
+ <!-- 2) 본사 식재료 표준 단가 -->
+ <select id="hqIngredientStandardCosts" parameterType="map" resultType="hashmap">
+  SELECT im.ingredient_id,im.base_unit,im.standard_unit_cost FROM tb_ingredient_master im
+ </select>
+ <!-- 2-2) 식재료별 판가 볼 상품: 이 식재료로 지정된 상품 중 판가 사업장(2-1)에서 파는 것, 상품 ID가 가장 작은 것.
+      식재료마다 하위 쿼리로 찾으면 운영 MariaDB가 사업장 상품 전체를 훑어 504(2026-11-30) → 식재료가 지정된 상품부터 한 번에(STRAIGHT_JOIN으로 순서 고정) -->
+ <select id="hqIngredientPriceProducts" parameterType="map" resultType="hashmap">
+  SELECT STRAIGHT_JOIN sp.ingredient_id,MIN(sp.supplier_product_id) price_product_id
+    FROM tb_supplier_ingredient_product sp
+    JOIN tb_supplier_site_product_offer o ON o.supplier_product_id=sp.supplier_product_id
+   WHERE sp.ingredient_id IS NOT NULL AND sp.active_yn='Y' AND o.active_yn='Y' AND o.supplier_site_id IN <foreach collection="price_site_ids" item="sid" open="(" separator="," close=")">#{sid}</foreach>
+   GROUP BY sp.ingredient_id
+ </select>
+ <!-- 2-3) 상품별 기준단위당 판가: 판가 사업장 판가(오늘과 가장 가까운 것) → 공통 판가. product_ids = 2-2 결과 -->
+ <select id="hqProductSupplierCosts" parameterType="map" resultType="hashmap">
+  SELECT pr.supplier_product_id,pr.base_unit price_unit,
          COALESCE(
-           <if test="price_site_ids != null and price_site_ids.size() &gt; 0">
-           (SELECT h.purchase_price FROM tb_supplier_site_product_offer o
+           (SELECT STRAIGHT_JOIN h.purchase_price FROM tb_supplier_site_product_offer o
               JOIN tb_supplier_site_product_price h ON h.supplier_offer_id=o.supplier_offer_id
-             WHERE o.supplier_site_id IN <foreach collection="price_site_ids" item="sid" open="(" separator="," close=")">#{sid}</foreach> AND o.supplier_product_id=q.price_product_id AND o.active_yn='Y' AND h.purchase_price&gt;0
+             WHERE o.supplier_product_id=pr.supplier_product_id AND o.supplier_site_id IN <foreach collection="price_site_ids" item="sid" open="(" separator="," close=")">#{sid}</foreach> AND o.active_yn='Y' AND h.purchase_price&gt;0
              ORDER BY <include refid="com.example.demo.mapper.MenuMapper.priceDistance"><property name="row" value="h"/></include>,h.effective_from DESC,h.supplier_price_id DESC LIMIT 1)
              /NULLIF(pr.base_qty,0),
-           </if>
            (SELECT h.purchase_price FROM tb_supplier_ingredient_price_history h
-             WHERE h.supplier_product_id=q.price_product_id AND h.purchase_price&gt;0
+             WHERE h.supplier_product_id=pr.supplier_product_id AND h.purchase_price&gt;0
              ORDER BY <include refid="com.example.demo.mapper.MenuMapper.priceDistance"><property name="row" value="h"/></include>,h.effective_from DESC,h.price_history_id DESC LIMIT 1)
              /NULLIF(pr.base_qty,0)) supplier_cost
-    FROM (
-      SELECT im.ingredient_id,im.base_unit,im.standard_unit_cost,
-             <choose>
-               <when test="price_site_ids != null and price_site_ids.size() &gt; 0">
-             (SELECT MIN(sp.supplier_product_id) FROM tb_supplier_ingredient_product sp
-                JOIN tb_supplier_site_product_offer o ON o.supplier_product_id=sp.supplier_product_id
-               WHERE sp.ingredient_id=im.ingredient_id AND sp.active_yn='Y' AND o.active_yn='Y' AND o.supplier_site_id IN <foreach collection="price_site_ids" item="sid" open="(" separator="," close=")">#{sid}</foreach>)
-               </when>
-               <otherwise>NULL</otherwise>
-             </choose> price_product_id
-        FROM tb_ingredient_master im
-       LIMIT 18446744073709551615 <!-- 파생 테이블을 한 번만 계산(accountIngredientPlanningPrices 참고) -->
-    ) q
-    LEFT JOIN tb_supplier_ingredient_product pr ON pr.supplier_product_id=q.price_product_id
+    FROM tb_supplier_ingredient_product pr
+   WHERE pr.supplier_product_id IN <foreach collection="product_ids" item="pid" open="(" separator="," close=")">#{pid}</foreach>
  </select>
  <!-- 3) 이 거래처 메뉴가 아닌 본사 메뉴의 레시피 줄(레시피 없는 메뉴는 ingredient_id 없는 한 줄) -->
  <select id="hqMenuRecipeLines" parameterType="map" resultType="hashmap">
