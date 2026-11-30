@@ -163,7 +163,10 @@ public class MenuService {
 			accountCosts.put(row.get("ingredient_id"), row);
 		long accountDone = System.currentTimeMillis();
 		Map<Object, Map<String, Object>> ingredientCosts = new HashMap<>();
-		for (Map<String, Object> row : menuMapper.hqIngredientUnitCosts(paramMap))
+		Map<String, Object> ingredientQuery = new HashMap<>(paramMap);
+		List<Long> priceSites = menuMapper.hqAccountPriceSiteIds(paramMap);
+		ingredientQuery.put("price_site_ids", priceSites == null ? List.of() : priceSites);
+		for (Map<String, Object> row : menuMapper.hqIngredientUnitCosts(ingredientQuery))
 			ingredientCosts.put(row.get("ingredient_id"), row);
 
 		long ingredientDone = System.currentTimeMillis();

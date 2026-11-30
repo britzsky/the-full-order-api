@@ -44,6 +44,9 @@ public interface MenuMapper {
 	// 본사 메뉴의 이 거래처 기준 예상 1인 원가 재료(MenuService.HqMenuCosts가 합친다): 거래처 식재료 단가 · 본사 식재료 판가·표준 단가 · 레시피 줄
 	List<Map<String, Object>> hqAccountUnitCosts(Map<String, Object> paramMap);
 
+	List<Long> hqAccountPriceSiteIds(Map<String, Object> paramMap);
+
+	// price_site_ids = hqAccountPriceSiteIds 결과
 	List<Map<String, Object>> hqIngredientUnitCosts(Map<String, Object> paramMap);
 
 	List<Map<String, Object>> hqMenuRecipeLines(Map<String, Object> paramMap);

@@ -462,28 +462,37 @@
     FROM (<include refid="com.example.demo.mapper.MenuMapper.accountIngredientPlanningPrices"/>) pp
    WHERE pp.account_id=#{account_id} AND pp.unit_cost IS NOT NULL
  </select>
- <!-- 2) 본사 식재료별 공급사 판가·표준 단가(본사 식재료 수만큼, 판가는 식재료마다 한 번) -->
+ <!-- 2-1) 이 거래처가 판가를 보는 사업장(웰스토리는 대표 사업장). 식재료마다 사업장 연결을 다시 찾지 않게 먼저 구한다(2026-11-30 운영 본사단가 15.6초) -->
+ <select id="hqAccountPriceSiteIds" parameterType="map" resultType="java.lang.Long">
+  SELECT DISTINCT <include refid="com.example.demo.mapper.MenuMapper.priceSiteId"><property name="site" value="a"/></include> site_id
+    FROM tb_supplier_account_site a <include refid="com.example.demo.mapper.MenuMapper.priceSiteJoin"><property name="site" value="a"/></include>
+   WHERE a.account_id=#{account_id} AND a.active_yn='Y'
+ </select>
+ <!-- 2) 본사 식재료별 공급사 판가·표준 단가(본사 식재료 수만큼). price_site_ids = 2-1 결과(비면 판가 없음) -->
  <select id="hqIngredientUnitCosts" parameterType="map" resultType="hashmap">
   SELECT q.ingredient_id,q.base_unit,q.standard_unit_cost,pr.base_unit price_unit,
          COALESCE(
-           (SELECT h.purchase_price FROM tb_supplier_account_site a <include refid="com.example.demo.mapper.MenuMapper.priceSiteJoin"><property name="site" value="a"/></include>
-              JOIN tb_supplier_site_product_offer o ON o.supplier_site_id=<include refid="com.example.demo.mapper.MenuMapper.priceSiteId"><property name="site" value="a"/></include>
+           <if test="price_site_ids != null and price_site_ids.size() &gt; 0">
+           (SELECT h.purchase_price FROM tb_supplier_site_product_offer o
               JOIN tb_supplier_site_product_price h ON h.supplier_offer_id=o.supplier_offer_id
-             WHERE a.account_id=#{account_id} AND a.active_yn='Y' AND o.active_yn='Y' AND o.supplier_product_id=q.price_product_id AND h.purchase_price&gt;0
+             WHERE o.supplier_site_id IN <foreach collection="price_site_ids" item="sid" open="(" separator="," close=")">#{sid}</foreach> AND o.supplier_product_id=q.price_product_id AND o.active_yn='Y' AND h.purchase_price&gt;0
              ORDER BY <include refid="com.example.demo.mapper.MenuMapper.priceDistance"><property name="row" value="h"/></include>,h.effective_from DESC,h.supplier_price_id DESC LIMIT 1)
              /NULLIF(pr.base_qty,0),
+           </if>
            (SELECT h.purchase_price FROM tb_supplier_ingredient_price_history h
              WHERE h.supplier_product_id=q.price_product_id AND h.purchase_price&gt;0
              ORDER BY <include refid="com.example.demo.mapper.MenuMapper.priceDistance"><property name="row" value="h"/></include>,h.effective_from DESC,h.price_history_id DESC LIMIT 1)
              /NULLIF(pr.base_qty,0)) supplier_cost
     FROM (
       SELECT im.ingredient_id,im.base_unit,im.standard_unit_cost,
-             (SELECT sp.supplier_product_id FROM tb_supplier_ingredient_product sp
-               WHERE sp.ingredient_id=im.ingredient_id AND sp.active_yn='Y'
-                 AND EXISTS(SELECT 1 FROM tb_supplier_account_site a <include refid="com.example.demo.mapper.MenuMapper.priceSiteJoin"><property name="site" value="a"/></include>
-                              JOIN tb_supplier_site_product_offer o ON o.supplier_site_id=<include refid="com.example.demo.mapper.MenuMapper.priceSiteId"><property name="site" value="a"/></include>
-                             WHERE a.account_id=#{account_id} AND a.active_yn='Y' AND o.active_yn='Y' AND o.supplier_product_id=sp.supplier_product_id)
-               ORDER BY sp.supplier_product_id LIMIT 1) price_product_id
+             <choose>
+               <when test="price_site_ids != null and price_site_ids.size() &gt; 0">
+             (SELECT MIN(sp.supplier_product_id) FROM tb_supplier_ingredient_product sp
+                JOIN tb_supplier_site_product_offer o ON o.supplier_product_id=sp.supplier_product_id
+               WHERE sp.ingredient_id=im.ingredient_id AND sp.active_yn='Y' AND o.active_yn='Y' AND o.supplier_site_id IN <foreach collection="price_site_ids" item="sid" open="(" separator="," close=")">#{sid}</foreach>)
+               </when>
+               <otherwise>NULL</otherwise>
+             </choose> price_product_id
         FROM tb_ingredient_master im
        LIMIT 18446744073709551615 <!-- 파생 테이블을 한 번만 계산(accountIngredientPlanningPrices 참고) -->
     ) q
