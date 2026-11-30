@@ -68,7 +68,12 @@
       LEFT JOIN tb_supplier_product_availability av ON av.supplier_offer_id=o.supplier_offer_id
              AND av.delivery_date=#{delivery_date} AND (av.expires_at IS NULL OR av.expires_at&gt;NOW())
      WHERE ss.account_id=#{account_id} AND ss.active_yn='Y' AND o.active_yn='Y' AND p.active_yn='Y'
-       AND (o.valid_from IS NULL OR o.valid_from&lt;=#{delivery_date}) AND (o.valid_to IS NULL OR o.valid_to&gt;=#{delivery_date})
+       <!-- 판매조건 기간은 마지막에 받은 순기로 덮어써진다(웰스토리는 이번 순기 → 차순기 순으로 받음).
+            기간 밖이어도 그 납품일 순기 판가가 저장돼 있으면 보인다(2026-11-30: 차순기를 받으면 이번 순기 납품일 상품이 사라지던 것) -->
+       AND (((o.valid_from IS NULL OR o.valid_from&lt;=#{delivery_date}) AND (o.valid_to IS NULL OR o.valid_to&gt;=#{delivery_date}))
+            OR EXISTS(SELECT 1 FROM tb_supplier_site_product_price px
+                       WHERE px.supplier_offer_id=o.supplier_offer_id AND px.price_context_type='CYCLE'
+                         AND px.effective_from&lt;=#{delivery_date} AND (px.effective_to IS NULL OR px.effective_to&gt;=#{delivery_date})))
      <!-- 부족량 계산: 계산 대상 식재료로 발주했던 상품 또는 식재료 이름(동의어 포함)이 들어간 상품만. 빈 목록은 호출하지 않는다. -->
      <if test="ingredient_ids!=null">
        AND (EXISTS(SELECT 1 FROM tb_account_purchase_order_item oi
