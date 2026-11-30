@@ -367,10 +367,11 @@ public class WelstoryCatalogSyncService {
 		p.put("valid_to", date(first(row, "periodToDt"), null));
 		p.put("provider_revision", year + "-" + period);
 		p.put("provider_attributes", json(row));
-		// 변경 판가의 삭제(D) 품목: 이 사업장 판매조건만 내린다(공용 상품 마스터는 그대로)
+		// 변경 판가의 삭제(D) 품목: 그 순기 판가만 지운다. 판매조건 전체를 내리면(예전) 차순기 삭제가 이번 순기 납품일에서도 상품을 지웠다(2026-11-30).
+		// 웰스토리 상품 조회는 납품일을 덮는 판가가 있는 상품만 보이므로 그 순기에서만 빠진다.
 		if ("D".equalsIgnoreCase(first(row, "statusCd"))) {
-			p.put("active_yn", "N");
-			mapper.upsertOffer(p);
+			p.put("price_context_value", year + "-" + period);
+			mapper.deleteCycleOfferPrice(p);
 			return true;
 		}
 		mapper.upsertOffer(p);

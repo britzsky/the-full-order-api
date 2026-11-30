@@ -68,12 +68,14 @@
       LEFT JOIN tb_supplier_product_availability av ON av.supplier_offer_id=o.supplier_offer_id
              AND av.delivery_date=#{delivery_date} AND (av.expires_at IS NULL OR av.expires_at&gt;NOW())
      WHERE ss.account_id=#{account_id} AND ss.active_yn='Y' AND o.active_yn='Y' AND p.active_yn='Y'
-       <!-- 판매조건 기간은 마지막에 받은 순기로 덮어써진다(웰스토리는 이번 순기 → 차순기 순으로 받음).
-            기간 밖이어도 그 납품일 순기 판가가 저장돼 있으면 보인다(2026-11-30: 차순기를 받으면 이번 순기 납품일 상품이 사라지던 것) -->
-       AND (((o.valid_from IS NULL OR o.valid_from&lt;=#{delivery_date}) AND (o.valid_to IS NULL OR o.valid_to&gt;=#{delivery_date}))
-            OR EXISTS(SELECT 1 FROM tb_supplier_site_product_price px
-                       WHERE px.supplier_offer_id=o.supplier_offer_id AND px.price_context_type='CYCLE'
-                         AND px.effective_from&lt;=#{delivery_date} AND (px.effective_to IS NULL OR px.effective_to&gt;=#{delivery_date})))
+       <!-- 웰스토리: 그 납품일을 덮는 판가(순기별로 쌓임)가 있는 상품만. 판매조건 기간(valid_from/to)은 마지막에 받은 순기로 덮어써져서
+            차순기를 받으면 이번 순기 납품일 상품이 사라졌다(2026-11-30). 순기 삭제(D) 품목은 그 순기 판가를 지워 그 순기에서만 빠진다.
+            그 외 공급사(아워홈 등): 판매조건 기간으로 -->
+       AND (CASE WHEN s.supplier_code='WELSTORY'
+                 THEN EXISTS(SELECT 1 FROM tb_supplier_site_product_price px
+                              WHERE px.supplier_offer_id=o.supplier_offer_id
+                                AND px.effective_from&lt;=#{delivery_date} AND (px.effective_to IS NULL OR px.effective_to&gt;=#{delivery_date}))
+                 ELSE (o.valid_from IS NULL OR o.valid_from&lt;=#{delivery_date}) AND (o.valid_to IS NULL OR o.valid_to&gt;=#{delivery_date}) END)
      <!-- 부족량 계산: 계산 대상 식재료로 발주했던 상품 또는 식재료 이름(동의어 포함)이 들어간 상품만. 빈 목록은 호출하지 않는다. -->
      <if test="ingredient_ids!=null">
        AND (EXISTS(SELECT 1 FROM tb_account_purchase_order_item oi
@@ -163,6 +165,13 @@
        provider_attributes=VALUES(provider_attributes),active_yn=VALUES(active_yn),last_synced_at=NOW(),
        supplier_offer_id=LAST_INSERT_ID(supplier_offer_id)
   </insert>
+  <!-- 웰스토리 순기 삭제(D) 품목: 그 순기 판가만 지운다(다른 순기 판가·판매조건은 그대로) -->
+  <delete id="deleteCycleOfferPrice" parameterType="map">
+    DELETE h FROM tb_supplier_site_product_price h
+      JOIN tb_supplier_site_product_offer o ON o.supplier_offer_id=h.supplier_offer_id
+     WHERE o.supplier_site_id=#{supplier_site_id} AND o.supplier_product_id=#{supplier_product_id}
+       AND h.price_context_type='CYCLE' AND h.price_context_value=#{price_context_value}
+  </delete>
   <update id="closeOfferPrice" parameterType="map">
     UPDATE tb_supplier_site_product_price
        SET effective_to=DATE_SUB(#{effective_from},INTERVAL 1 SECOND)

@@ -228,12 +228,15 @@ public class WelstoryCycleSyncService {
 
 	private List<Cycle> knownCycles(Map<String, Object> site) {
 		List<Cycle> cycles = new ArrayList<>();
+		// 순기별 판가 행에서 읽는다. 판매조건(offer)의 provider_revision·기간은 마지막에 받은 순기로 덮어써져서 차순기를 받으면 이번 순기를 잊었다(2026-11-30).
+		// 최근 순기만(지난 순기를 매번 다 훑지 않게) — 그보다 오래된 날짜는 웰스토리에 물어 찾는다.
 		for (Map<String, Object> row : jdbc.queryForList("""
-				SELECT o.provider_revision,MIN(o.valid_from) valid_from,MAX(o.valid_to) valid_to
+				SELECT h.price_context_value provider_revision,MIN(DATE(h.effective_from)) valid_from,MAX(DATE(h.effective_to)) valid_to
 				  FROM tb_supplier_site_product_offer o
-				 WHERE o.supplier_site_id=? AND o.provider_revision REGEXP '^[0-9]{4}-[0-9]{2}$'
-				   AND o.valid_from IS NOT NULL AND o.valid_to IS NOT NULL
-				 GROUP BY o.provider_revision
+				  JOIN tb_supplier_site_product_price h ON h.supplier_offer_id=o.supplier_offer_id
+				 WHERE o.supplier_site_id=? AND h.price_context_type='CYCLE' AND h.price_context_value REGEXP '^[0-9]{4}-[0-9]{2}$'
+				   AND h.effective_to>=DATE_SUB(CURRENT_DATE,INTERVAL 60 DAY)
+				 GROUP BY h.price_context_value
 				""", site.get("supplier_site_id"))) {
 			String[] rev = text(row.get("provider_revision")).split("-");
 			cycles.add(new Cycle(Integer.parseInt(rev[0]), Integer.parseInt(rev[1]), localDate(row.get("valid_from")), localDate(row.get("valid_to"))));

@@ -24,6 +24,8 @@ public interface SupplierIntegrationMapper {
 
 	int upsertOffer(Map<String, Object> params);
 
+	int deleteCycleOfferPrice(Map<String, Object> params);
+
 	int closeOfferPrice(Map<String, Object> params);
 
 	int insertOfferPrice(Map<String, Object> params);
