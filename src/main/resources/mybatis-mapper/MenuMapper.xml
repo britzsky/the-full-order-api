@@ -41,6 +41,7 @@
 			   T.menu_gubun,
 		       T.meal_plan_type,
 		       T.calories_per_serving,
+		       T.no_recipe_yn,
 		       NULL AS menu_cost_per_person
 		FROM tb_menu_master T
 		WHERE 1 = 1
@@ -145,7 +146,7 @@
 	
 	<insert id="MenuSave" parameterType="map">
 		INSERT INTO tb_menu_master
-		(menu_id, menu_name_raw, menu_name, food_type, created_at, del_yn, food_type_reason, menu_img, menu_type, menu_gubun, meal_plan_type, calories_per_serving, user_id)
+		(menu_id, menu_name_raw, menu_name, food_type, created_at, del_yn, food_type_reason, menu_img, menu_type, menu_gubun, meal_plan_type, calories_per_serving, no_recipe_yn, user_id)
 		VALUES
 		(#{menu_id}, #{menu_name}, #{menu_name}, #{food_type}, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'), 'N', CONCAT( 
 		    CASE 
@@ -156,11 +157,14 @@
 		        WHEN #{food_type} = 5 THEN '간식'
 		        ELSE '기타'
 		    END
-		, ':', #{menu_name}), #{menu_img}, #{menu_type}, #{menu_gubun}, COALESCE(#{meal_plan_type}, 0), #{calories_per_serving}, #{user_id})
+		, ':', #{menu_name}), #{menu_img}, #{menu_type}, #{menu_gubun}, COALESCE(#{meal_plan_type}, 0), #{calories_per_serving},
+		 CASE WHEN #{no_recipe_yn} = 'Y' THEN 'Y' ELSE 'N' END, #{user_id})
 		ON DUPLICATE KEY UPDATE
 	    <trim suffixOverrides=",">
 	        menu_name = #{menu_name},
 	        menu_name_raw = #{menu_name},
+	        <!-- 2026-12-02 레시피 없는 메뉴 표시: 보내지 않으면(예전 화면) 그대로 둔다 -->
+	        no_recipe_yn = CASE WHEN #{no_recipe_yn} IN ('Y','N') THEN #{no_recipe_yn} ELSE no_recipe_yn END,
 	        food_type = #{food_type},
 	        del_yn = CASE WHEN #{del_yn} IN ('Y','N') THEN #{del_yn} ELSE del_yn END,
 	        mod_at = DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'),
