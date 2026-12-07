@@ -6,7 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * 발주서(공급사·사업장·납품일 한 장) 단위 검수완료. 현장에서 검수서로 물건을 확인하고 누르면 입고 처리가 열린다.
+ * 발주서(공급사·사업장·납품일 한 장) 단위 검수완료. 현장에서 공급사 품목리스트로 물건을 확인하고 화면에서 누르면 입고 처리가 열린다(검수서 인쇄는 2026-12-07 없앰).
  * 같은 납품일이라도 공급사마다 도착 시각이 달라 공급사 발주서별로 따로 기록한다(공급사 API에 도착 시각이 없다).
  */
 @Service
