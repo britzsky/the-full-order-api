@@ -86,7 +86,7 @@ public class InventoryService {
 		return inventoryMapper.movementSummary(movementFilter(params));
 	}
 
-	private static final java.util.Set<String> MOVEMENT_TYPES=java.util.Set.of("IN","OUT","ADJUST","RETURN","DISCARD","OPENING");
+	private static final java.util.Set<String> MOVEMENT_TYPES=java.util.Set.of("IN","OUT","ADJUST","RETURN","DISCARD","OPENING","SUPPLIER_RETURN");
 
 	// 이력 조회 공통 조건: 날짜 형식 검증, movement_type은 쉼표 목록에서 허용값만 남긴다
 	private Map<String, Object> movementFilter(Map<String, Object> params) {

@@ -65,6 +65,14 @@ public class AccountService {
 			result.put("profiles", rows);
 			return result;
 		}
+		// 양념 단가(본식만, 유형별 고정)와 메뉴에 쓸 수 있는 금액(끼니 단가 − 양념)
+		for (Map<String, Object> row : rows) {
+			java.math.BigDecimal seasoning = SeasoningCost.perMeal(row.get("account_type"), row.get("slot_kind"));
+			row.put("seasoning_cost_per_person", seasoning);
+			Object budget = row.get("budget_per_person");
+			row.put("menu_budget_per_person", budget == null ? null
+					: new java.math.BigDecimal(budget.toString()).subtract(seasoning).max(java.math.BigDecimal.ZERO));
+		}
 		Map<String, Object> first = rows.get(0);
 		result.put("account_type", first.get("account_type"));
 		result.put("account_type_name", first.get("account_type_name"));

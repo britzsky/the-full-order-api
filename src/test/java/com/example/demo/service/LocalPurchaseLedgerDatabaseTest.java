@@ -33,7 +33,7 @@ class LocalPurchaseLedgerDatabaseTest {
 		assertThat(url).startsWith("jdbc:mysql://localhost:3306/the_full_order?");
 		String server = url.replace("/the_full_order?", "/?allowMultiQueries=true&");
 		String user = props.getProperty("spring.datasource.username"), pw = props.getProperty("spring.datasource.password");
-		String ddl = Files.readString(Path.of("ddl-source/the_full_order_real_ddl.sql")).replace("the_full_order_real", SCHEMA);
+		String ddl = Files.readString(Path.of("ddl-source/real_the_full_order_ddl.sql")).replace("the_full_order_real", SCHEMA);
 		try (var admin = DriverManager.getConnection(server, user, pw); var st = admin.createStatement()) {
 			st.execute("DROP DATABASE IF EXISTS " + SCHEMA);
 			st.execute("CREATE DATABASE " + SCHEMA + " DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");

@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.example.demo.security.WorkspaceUser;
 
 /**
- * 유통 테스트 데이터(ddl-source/order_insert_distribution_local.txt)가 더채움몰·주문 흐름과 맞는지 확인. seed가 없으면 건너뜀. 롤백.
+ * 유통 테스트 데이터(ddl-source/local_the_full_order_distribution_seed.sql)가 더채움몰·주문 흐름과 맞는지 확인. seed가 없으면 건너뜀. 롤백.
  * 실행: RUN_LOCAL_DB_TESTS=true + 로컬 DB 접속 환경변수.
  */
 @EnabledIfEnvironmentVariable(named = "RUN_LOCAL_DB_TESTS", matches = "true")

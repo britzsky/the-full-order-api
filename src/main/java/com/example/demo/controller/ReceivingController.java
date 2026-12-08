@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import com.example.demo.service.ReceiptReturnService;
 import com.example.demo.service.ReceivingShortageService;
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -17,9 +18,27 @@ import com.fasterxml.jackson.databind.JsonNode;
 @RequestMapping("/v2/receiving")
 public class ReceivingController {
 	private final ReceivingShortageService service;
+	private final ReceiptReturnService returns;
 
-	public ReceivingController(ReceivingShortageService service) {
+	public ReceivingController(ReceivingShortageService service, ReceiptReturnService returns) {
 		this.service = service;
+		this.returns = returns;
+	}
+
+	/** 발주서의 입고 줄(반품할 수 있는 수량·LOT 잔량)과 반품 내역 */
+	@GetMapping("/returns")
+	public ResponseEntity<?> returns(@RequestParam(name = "account_id") String accountId,
+			@RequestParam(name = "purchase_order_id") String purchaseOrderId) {
+		return execute(() -> returns.list(accountId, purchaseOrderId));
+	}
+
+	/**
+	 * 입고 후 공급사 반품: {account_id, purchase_order_id, return_key, return_date, reason, user_id, supplier_incident_id?,
+	 * items:[{goods_receipt_item_id, return_qty(발주단위)}]}. 재고·LOT·매입 금액에서 빼고, 그 수량은 다시 입고 대기.
+	 */
+	@PostMapping("/returns")
+	public ResponseEntity<?> registerReturn(@RequestBody JsonNode body) {
+		return execute(() -> returns.register(body));
 	}
 
 	/** 아직 안 들어온 품목(배송 대기·결품 확인 필요·웰스토리 미입 등록)과 최근 결품 내역 */

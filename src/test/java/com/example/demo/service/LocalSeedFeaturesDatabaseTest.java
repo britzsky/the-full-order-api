@@ -37,7 +37,7 @@ class LocalSeedFeaturesDatabaseTest {
         try(var c=DriverManager.getConnection(url,props.getProperty("spring.datasource.username"),props.getProperty("spring.datasource.password"))) {
             c.setAutoCommit(false);
             try {
-                ScriptUtils.executeSqlScript(c,new EncodedResource(new FileSystemResource("ddl-source/the_full_order_seed_testdata_fixed_utf8mb4_real.sql"),"UTF-8"));
+                ScriptUtils.executeSqlScript(c,new EncodedResource(new FileSystemResource("ddl-source/local_the_full_order_seed.sql"),"UTF-8"));
                 var cfg=new Configuration(new Environment("seed-rollback",new JdbcTransactionFactory(),new SingleConnectionDataSource(c,true)));
                 for(String name:List.of("MenuMapper","InventoryMapper","ShortageProcurementMapper","SupplierIntegrationMapper"))
                     try(var in=Files.newInputStream(root.resolve("mybatis-mapper/"+name+".xml"))) { new XMLMapperBuilder(in,cfg,"mybatis-mapper/"+name+".xml",cfg.getSqlFragments()).parse(); }

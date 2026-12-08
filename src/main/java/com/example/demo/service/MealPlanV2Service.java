@@ -301,18 +301,25 @@ public class MealPlanV2Service {
 	 * 주간 식단가 정산(2026-10-22 사용자 결정). 끼니별로 식단가를 넘어도 막지 않고, 주 합계로 맞추는지 보여준다(넘어도 경고만).
 	 * 특식 메뉴 때문에 넘은 금액(초과분 중 특식 메뉴 원가까지)은 주 합계에서 빼고 '특식 초과'로 따로 보여준다. 금액은 1인 기준이다.
 	 * 특식 메뉴 원가가 없는 특식 끼니(메뉴별 특식 전 데이터)는 예전처럼 초과분 전부를 뺀다.
+	 * 끼니 원가 = 메뉴 원가 + 양념 단가(본식만, SeasoningCost — 2026-12-08). menu_cost_per_person·seasoning_cost_per_person도 따로 준다.
 	 */
 	public Map<String, Object> budgetSummary(Map<String, Object> p) {
 		req(p, "table_id");
 		List<Map<String, Object>> rows = mapper.budgetRows(p);
-		BigDecimal budget = BigDecimal.ZERO, cost = BigDecimal.ZERO, specialOver = BigDecimal.ZERO;
+		BigDecimal budget = BigDecimal.ZERO, cost = BigDecimal.ZERO, specialOver = BigDecimal.ZERO, seasoningTotal = BigDecimal.ZERO;
 		int unpriced = 0;
 		List<Map<String, Object>> meals = new java.util.ArrayList<>();
 		java.util.Map<String, Map<String, Object>> days = new java.util.LinkedHashMap<>();
 		for (Map<String, Object> row : rows) {
 			Map<String, Object> meal = new java.util.LinkedHashMap<>(row);
 			BigDecimal mealBudget = decimal(row.get("meal_budget_per_person"));
-			BigDecimal mealCost = decimal(row.get("meal_cost_per_person"));
+			BigDecimal menuCost = decimal(row.get("meal_cost_per_person"));
+			BigDecimal seasoning = SeasoningCost.perMeal(row.get("account_type"), row.get("slot_kind"));
+			BigDecimal mealCost = menuCost.add(seasoning);
+			seasoningTotal = seasoningTotal.add(seasoning);
+			meal.put("menu_cost_per_person", menuCost);
+			meal.put("seasoning_cost_per_person", seasoning);
+			meal.put("meal_cost_per_person", mealCost);
 			BigDecimal diff = mealCost.subtract(mealBudget);
 			boolean special = "Y".equals(String.valueOf(row.get("special_yn")));
 			boolean includedInDietPrice = "INCLUDED_IN_DIET_PRICE".equals(String.valueOf(row.get("budget_source")));
@@ -339,7 +346,7 @@ public class MealPlanV2Service {
 				return value;
 			});
 			day.put("budget", decimal(day.get("budget")).add(mealBudget));
-			day.put("cost", decimal(day.get("cost")).add(decimal(row.get("meal_cost_per_person"))));
+			day.put("cost", decimal(day.get("cost")).add(menuCost).add(seasoning));
 		}
 		BigDecimal balance = budget.subtract(cost);
 		Map<String, Object> result = new java.util.LinkedHashMap<>();
@@ -348,12 +355,15 @@ public class MealPlanV2Service {
 		result.put("budget_total", budget);
 		result.put("cost_total", cost);
 		result.put("special_over_total", specialOver);
+		result.put("seasoning_total", seasoningTotal);
 		result.put("balance", balance);
 		result.put("over_budget", balance.signum() < 0);
 		result.put("unpriced_ingredient_count", unpriced);
 		String message = balance.signum() < 0
 				? "이번 주 식단가 합계를 " + balance.negate().setScale(0, java.math.RoundingMode.HALF_UP) + "원 넘었습니다 · 다른 식사에서 조절 요망"
 				: "이번 주 식단가 안에서 " + balance.setScale(0, java.math.RoundingMode.HALF_UP) + "원 남았습니다";
+		if (seasoningTotal.signum() > 0)
+			message += " · 원가에 양념 " + seasoningTotal.setScale(0, java.math.RoundingMode.HALF_UP) + "원 포함";
 		if (specialOver.signum() > 0)
 			message += " (특식 초과 " + specialOver.setScale(0, java.math.RoundingMode.HALF_UP) + "원 별도)";
 		if (unpriced > 0)

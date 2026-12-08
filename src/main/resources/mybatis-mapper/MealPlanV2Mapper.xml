@@ -71,13 +71,14 @@
  <!-- 주간 식단가 정산용: 식사별 1인 식단가·1인 원가·단가 미등록 식재료 수·특식 -->
  <select id="budgetRows" parameterType="map" resultType="hashmap">
   SELECT s.meal_service_id,DATE_FORMAT(s.meal_date,'%Y-%m-%d') meal_date,s.weekday,s.meal_slot,s.meal_slot_code,
-         COALESCE(sm.meal_slot_name,s.meal_slot) meal_slot_name,s.status,s.special_yn,s.special_note,
+         COALESCE(sm.meal_slot_name,s.meal_slot) meal_slot_name,sm.slot_kind,a.account_type,s.status,s.special_yn,s.special_note,
          s.meal_budget_per_person,s.budget_source,s.planned_servings,
          ROUND(COALESCE((SELECT SUM(c.cost_per_person) FROM tb_account_meal_menu_cost_snapshot c WHERE c.meal_service_id=s.meal_service_id),0),2) meal_cost_per_person,
          ROUND(COALESCE((SELECT SUM(c.cost_per_person) FROM tb_account_meal_menu_cost_snapshot c JOIN tb_account_table_meals_detail d ON d.meal_service_id=c.meal_service_id AND d.menu_id=c.menu_id AND d.special_yn='Y' WHERE c.meal_service_id=s.meal_service_id),0),2) special_cost_per_person,
          (SELECT COUNT(*) FROM tb_account_meal_ingredient_requirement r WHERE r.meal_service_id=s.meal_service_id AND r.cost_source IS NULL) unpriced_ingredient_count
     FROM tb_account_meal_service s
     LEFT JOIN tb_meal_slot_master sm ON sm.meal_slot_code=s.meal_slot_code
+    LEFT JOIN the_full.tb_account a ON a.account_id=s.account_id
    WHERE s.table_id=#{table_id} AND s.status&lt;&gt;'CANCELED'
    <if test="account_id!=null and account_id!=''"> AND s.account_id=#{account_id}</if>
    ORDER BY s.meal_date,COALESCE(sm.display_order,s.meal_slot_code),s.meal_service_id

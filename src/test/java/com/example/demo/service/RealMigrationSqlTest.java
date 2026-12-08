@@ -56,7 +56,7 @@ class RealMigrationSqlTest {
 	/** 정본 CREATE 블록(테이블 이름 → 문장) */
 	static Map<String, String> canonicalTables() throws Exception {
 		Map<String, String> out = new LinkedHashMap<>();
-		Matcher m = CREATE.matcher(read(Path.of("ddl-source", "the_full_order_schema_fixed_collation_test.sql")));
+		Matcher m = CREATE.matcher(read(Path.of("ddl-source", "local_the_full_order_ddl.sql")));
 		while (m.find())
 			out.put(m.group(1), m.group());
 		return out;
@@ -75,6 +75,7 @@ class RealMigrationSqlTest {
 		Map<String, String> tables = canonicalTables();
 		List<Path> files = migrations();
 		assertThat(files).isNotEmpty();
+		Map<String, String[]> lastModify = new LinkedHashMap<>();
 		for (Path f : files) {
 			String sql = read(f);
 			assertThat(sql).as(f + ": 운영 스키마 USE").contains("USE the_full_order_real;");
@@ -97,14 +98,43 @@ class RealMigrationSqlTest {
 				while (key.find())
 					assertThat(norm(tables.get(table))).as(f + ": " + table + " 인덱스 " + key.group(2) + "가 정본에 없음")
 							.contains(norm((key.group(1) == null ? "" : key.group(1)) + "KEY " + key.group(2) + " " + key.group(3)));
+				// 같은 칸을 여러 파일이 MODIFY하면 순서대로 실행되므로 마지막 것만 정본과 같으면 된다(아래에서 비교)
 				Matcher mod = MODIFY.matcher(body);
 				if (mod.find())
-					assertThat(norm(mod.group(1) + " " + mod.group(2))).as(f + ": " + table + " MODIFY가 정본과 다름")
-							.isEqualTo(mod.group(1) + " " + canonicalColumn(tables, table, mod.group(1)));
+					lastModify.put(table + "." + mod.group(1), new String[] { f.toString(), norm(mod.group(1) + " " + mod.group(2)) });
 				if (body.contains("ADD COLUMN") || body.contains("ADD KEY") || body.contains("ADD UNIQUE"))
 					assertThat(sql.substring(Math.max(0, a.start() - 400), a.start())).as(f + ": " + table + " ADD는 information_schema로 있을 때 건너뛰어야 함")
 							.contains("information_schema");
 			}
+		}
+		for (Map.Entry<String, String[]> e : lastModify.entrySet()) {
+			String table = e.getKey().substring(0, e.getKey().indexOf('.')), column = e.getKey().substring(e.getKey().indexOf('.') + 1);
+			assertThat(e.getValue()[1]).as(e.getValue()[0] + ": " + e.getKey() + " 마지막 MODIFY가 정본과 다름")
+					.isEqualTo(column + " " + canonicalColumn(tables, table, column));
+		}
+	}
+
+	/**
+	 * 개발·로컬 DB(the_full_order)용 dev_migrations는 real_migrations에서 py -I scripts/real_db/build_real_sql.py로 만든 사본이어야 한다.
+	 * 손으로 고쳤거나, 운영 쪽을 고치고 다시 안 만들었거나, 운영 쪽에 없는 파일이 남아 있으면 실패.
+	 */
+	@Test
+	void devMigrationsAreGeneratedCopies() throws Exception {
+		Path dev = Path.of("ddl-source", "dev_migrations");
+		List<String> realNames = migrations().stream().map(p -> p.getFileName().toString()).toList();
+		List<String> devNames;
+		try (Stream<Path> s = Files.list(dev)) {
+			devNames = s.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".sql")).sorted().toList();
+		}
+		assertThat(devNames).as("dev_migrations 파일 목록이 real_migrations와 다름 → build_real_sql.py 다시 실행").isEqualTo(realNames);
+		for (String name : realNames) {
+			String real = read(DIR.resolve(name));
+			String nl = real.contains("\r\n") ? "\r\n" : "\n";
+			String header = ("-- 개발 스키마 the_full_order용 — scripts/real_db/build_real_sql.py가 real_migrations/" + name
+					+ "에서 자동 생성. 손으로 고치지 말 것.\n").replace("\n", nl);
+			String expected = header + real.replaceAll("\\bthe_full_order_real\\b", "the_full_order");
+			assertThat(read(dev.resolve(name))).as("dev_migrations/" + name + "이 운영 파일의 사본과 다름 → build_real_sql.py 다시 실행")
+					.isEqualTo(expected);
 		}
 	}
 
@@ -119,7 +149,7 @@ class RealMigrationSqlTest {
 		assertThat(url).startsWith("jdbc:mysql://localhost:3306/the_full_order?");
 		String server = url.replace("/the_full_order?", "/?allowMultiQueries=true&");
 		String user = props.getProperty("spring.datasource.username"), pw = props.getProperty("spring.datasource.password");
-		String ddl = read(Path.of("ddl-source", "the_full_order_real_ddl.sql"));
+		String ddl = read(Path.of("ddl-source", "real_the_full_order_ddl.sql"));
 		String full = "tfo_mig_full", old = "tfo_mig_old";
 		try (Connection c = DriverManager.getConnection(server, user, pw); Statement st = c.createStatement()) {
 			try {

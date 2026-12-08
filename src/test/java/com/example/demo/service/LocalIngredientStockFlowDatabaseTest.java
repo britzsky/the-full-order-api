@@ -34,6 +34,7 @@ class LocalIngredientStockFlowDatabaseTest {
 	@Autowired ShortageProcurementService shortages;
 	@Autowired InventoryService inventory;
 	@Autowired MenuService menus;
+	@Autowired AccountService accounts;
 	@Autowired org.mybatis.spring.SqlSessionTemplate sql;
 
 	/** 본사 식재료 ID(이름으로) */
@@ -185,6 +186,43 @@ class LocalIngredientStockFlowDatabaseTest {
 		BigDecimal cost = new BigDecimal(summary.get("cost_total").toString());
 		assertThat(cost).as("특식 초과분은 주 합계에서 뺀다").isLessThanOrEqualTo(budget);
 		assertThat(summary.get("message").toString()).contains("특식 초과");
+		assertSeasoningAdded(summary);
+	}
+
+	/** 끼니 원가 = 메뉴 원가 + 양념(본식만, 거래처 유형별 고정 — SeasoningCost), 주 합계 seasoning_total */
+	static void assertSeasoningAdded(Map<String, Object> summary) {
+		BigDecimal seasoningSum = BigDecimal.ZERO;
+		for (Object o : (List<?>) summary.get("meals")) {
+			var meal = (Map<?, ?>) o;
+			BigDecimal seasoning = new BigDecimal(meal.get("seasoning_cost_per_person").toString());
+			assertThat(seasoning).isEqualByComparingTo(SeasoningCost.perMeal(meal.get("account_type"), meal.get("slot_kind")));
+			assertThat(new BigDecimal(meal.get("meal_cost_per_person").toString()))
+					.isEqualByComparingTo(new BigDecimal(meal.get("menu_cost_per_person").toString()).add(seasoning));
+			seasoningSum = seasoningSum.add(seasoning);
+		}
+		assertThat(new BigDecimal(summary.get("seasoning_total").toString())).isEqualByComparingTo(seasoningSum);
+	}
+
+	@Test void seasoningIsMainMealOnlyByAccountType() {
+		assertThat(SeasoningCost.perMeal(1, "MAIN")).isEqualByComparingTo("150");
+		assertThat(SeasoningCost.perMeal("4", "MAIN")).isEqualByComparingTo("300");
+		assertThat(SeasoningCost.perMeal(5, "MAIN")).isEqualByComparingTo("300");
+		assertThat(SeasoningCost.perMeal(1, "SNACK")).isZero();
+		assertThat(SeasoningCost.perMeal(5, "SNACK")).isZero();
+		assertThat(SeasoningCost.perMeal(2, "MAIN")).isZero();
+		assertThat(SeasoningCost.perMeal(null, "MAIN")).isZero();
+		var profiles = (List<?>) accounts.MealConfiguration(new HashMap<>(Map.of("account_id", ACCOUNT))).get("profiles");
+		for (Object o : profiles) {
+			var row = (Map<?, ?>) o;
+			BigDecimal seasoning = new BigDecimal(row.get("seasoning_cost_per_person").toString());
+			assertThat(seasoning).isEqualByComparingTo(SeasoningCost.perMeal(row.get("account_type"), row.get("slot_kind")));
+			if (row.get("budget_per_person") != null)
+				assertThat(new BigDecimal(row.get("menu_budget_per_person").toString())).isEqualByComparingTo(
+						new BigDecimal(row.get("budget_per_person").toString()).subtract(seasoning).max(BigDecimal.ZERO));
+		}
+		// budgetRows SQL(slot_kind·account_type 조인)이 실제 스키마에서 도는지 — 식단 없는 표는 양념 0
+		var empty = plans.budgetSummary(new HashMap<>(Map.of("table_id", "TBL-SEASON-NONE", "account_id", ACCOUNT)));
+		assertThat(new BigDecimal(empty.get("seasoning_total").toString())).isZero();
 	}
 
 	@Test void usageConsumesIngredientStockAcrossSupplierLots() {

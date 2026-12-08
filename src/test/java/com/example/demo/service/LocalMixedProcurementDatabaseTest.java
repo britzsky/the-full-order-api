@@ -34,7 +34,7 @@ class LocalMixedProcurementDatabaseTest {
         assertThat(url).startsWith("jdbc:mysql://localhost:3306/the_full_order?");
         var source=new UnpooledDataSource("com.mysql.cj.jdbc.Driver",url,props.getProperty("spring.datasource.username"),props.getProperty("spring.datasource.password"));
         if("true".equals(System.getenv("APPLY_LOCAL_MIXED_SCHEMA"))){
-            String ddl=Files.readString(Path.of("ddl-source/order_ddl_local.txt"));
+            String ddl=Files.readString(Path.of("ddl-source/local_the_full_order_ddl.sql"));
             int start=ddl.indexOf("CREATE TABLE IF NOT EXISTS tb_procurement_batch (");
             assertThat(start).isGreaterThan(0);
             String create=ddl.substring(start,ddl.indexOf(';',start)+1);

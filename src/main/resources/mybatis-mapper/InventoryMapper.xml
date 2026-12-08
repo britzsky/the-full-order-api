@@ -187,7 +187,7 @@
     LEFT JOIN tb_account_meal_service ms ON ms.meal_service_id=u.meal_service_id
     LEFT JOIN tb_meal_slot_master sm ON sm.meal_slot_code=COALESCE(ms.meal_slot_code,CAST(ms.meal_slot AS UNSIGNED))
     LEFT JOIN tb_account_menu_master mm ON mm.account_id=u.account_id AND mm.menu_id=u.menu_id
-    LEFT JOIN tb_goods_receipt_item gri ON pg.reference_type='GOODS_RECEIPT' AND gri.inventory_movement_id=pg.movement_id
+    LEFT JOIN tb_goods_receipt_item gri ON pg.reference_type IN ('GOODS_RECEIPT','GOODS_RETURN') AND gri.inventory_movement_id=pg.movement_id
     LEFT JOIN tb_goods_receipt gr ON gr.goods_receipt_id=gri.goods_receipt_id
     LEFT JOIN tb_account_purchase_order po ON po.purchase_order_id=gr.purchase_order_id
    ORDER BY pg.movement_at DESC,pg.movement_id DESC
