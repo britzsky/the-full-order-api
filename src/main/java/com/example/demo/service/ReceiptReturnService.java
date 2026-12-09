@@ -52,7 +52,8 @@ public class ReceiptReturnService {
 				       DATE_FORMAT(r.receipt_date,'%Y-%m-%d') receipt_date,i.received_qty,i.returned_qty,
 				       i.received_qty-i.returned_qty returnable_qty,i.order_unit,i.base_received_qty,i.base_unit,i.unit_price,
 				       i.supply_amount,i.total_amount,l.remaining_base_qty lot_remaining_base_qty,l.status lot_status,
-				       l.expiration_date,i.ingredient_id
+				       l.expiration_date,i.ingredient_id,
+				       @SALE_PRICE@ with_margin_unit_price,@SALE_SUPPLY@ with_margin_supply_amount,@SALE_TOTAL@ with_margin_total_amount
 				  FROM tb_goods_receipt_item i
 				  JOIN tb_goods_receipt r ON r.goods_receipt_id=i.goods_receipt_id
 				  JOIN tb_account_purchase_order_item oi ON oi.purchase_order_item_id=i.purchase_order_item_id
@@ -61,11 +62,14 @@ public class ReceiptReturnService {
 				 WHERE r.account_id=? AND r.purchase_order_id=? AND r.status<>'RETURN' AND i.return_of_item_id IS NULL
 				   AND i.received_qty>0 AND i.inventory_movement_id IS NOT NULL
 				 ORDER BY r.receipt_date,oi.purchase_order_item_id,i.goods_receipt_item_id
-				""", account, orderId);
+				""".replace("@SALE_PRICE@", MarginRateService.saleOfSql("i.unit_price", "i.margin_rate"))
+				.replace("@SALE_SUPPLY@", MarginRateService.saleOfSql("i.supply_amount", "i.margin_rate"))
+				.replace("@SALE_TOTAL@", MarginRateService.saleOfSql("i.total_amount", "i.margin_rate")), account, orderId);
 		List<Map<String, Object>> returns = jdbc.queryForList("""
 				SELECT i.goods_receipt_item_id,i.return_of_item_id,i.purchase_order_item_id,oi.client_ord_item,
 				       COALESCE(oi.product_name_snapshot,p.product_name) product_name,DATE_FORMAT(r.receipt_date,'%Y-%m-%d') return_date,
 				       -i.received_qty return_qty,i.order_unit,-i.supply_amount supply_amount,-i.total_amount total_amount,
+				       -@SALE_SUPPLY@ with_margin_supply_amount,-@SALE_TOTAL@ with_margin_total_amount,
 				       JSON_UNQUOTE(JSON_EXTRACT(i.provider_attributes,'$.reason')) reason,
 				       JSON_UNQUOTE(JSON_EXTRACT(i.provider_attributes,'$.user_id')) user_id,
 				       DATE_FORMAT(i.created_at,'%Y-%m-%d %H:%i') created_at
@@ -75,7 +79,8 @@ public class ReceiptReturnService {
 				  JOIN tb_supplier_ingredient_product p ON p.supplier_product_id=i.supplier_product_id
 				 WHERE r.account_id=? AND r.purchase_order_id=? AND r.status='RETURN'
 				 ORDER BY i.created_at,i.goods_receipt_item_id
-				""", account, orderId);
+				""".replace("@SALE_SUPPLY@", MarginRateService.saleOfSql("i.supply_amount", "i.margin_rate"))
+				.replace("@SALE_TOTAL@", MarginRateService.saleOfSql("i.total_amount", "i.margin_rate")), account, orderId);
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put("purchase_order_id", orderId);
 		result.put("receipts", receipts);
@@ -209,13 +214,14 @@ public class ReceiptReturnService {
 			Object[] values = { receiptId, line.get("purchase_order_item_id"), line.get("goods_receipt_item_id"), line.get("supplier_product_id"),
 					lineKey, qty.negate(), line.get("order_unit"), base.negate(), line.get("base_unit"), line.get("unit_price"), supply.negate(),
 					vat.negate(), total.negate(), line.get("tax_type"), text(line.get("amount_source")).isBlank() ? "SUPPLIER" : line.get("amount_source"),
-					line.get("amount_check_status") == null ? null : "UNCHECKED", line.get("ingredient_id"), movementId, attributes.toString() };
+					line.get("amount_check_status") == null ? null : "UNCHECKED", line.get("ingredient_id"), movementId, attributes.toString(),
+					line.get("margin_rate") == null ? BigDecimal.ZERO : line.get("margin_rate") };
 			jdbc.update(c -> {
 				var ps = c.prepareStatement("""
 						INSERT INTO tb_goods_receipt_item(goods_receipt_id,purchase_order_item_id,return_of_item_id,supplier_product_id,provider_line_key,
 						  ordered_qty,received_qty,order_unit,base_received_qty,base_unit,unit_price,supply_amount,vat_amount,total_amount,
-						  tax_type,amount_source,amount_check_status,ingredient_id,reconciliation_status,inventory_movement_id,provider_attributes)
-						VALUES(?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,'MATCHED',?,?)
+						  tax_type,amount_source,amount_check_status,ingredient_id,reconciliation_status,inventory_movement_id,provider_attributes,margin_rate)
+						VALUES(?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,'MATCHED',?,?,?)
 						""", java.sql.Statement.RETURN_GENERATED_KEYS);
 				for (int n = 0; n < values.length; n++)
 					ps.setObject(n + 1, values[n]);
@@ -283,7 +289,7 @@ public class ReceiptReturnService {
 		List<Map<String, Object>> found = jdbc.queryForList("""
 				SELECT i.goods_receipt_item_id,i.purchase_order_item_id,i.supplier_product_id,i.received_qty,i.returned_qty,
 				       i.base_received_qty,i.base_unit,i.order_unit,i.unit_price,i.supply_amount,i.vat_amount,i.total_amount,i.tax_type,
-				       i.amount_source,i.amount_check_status,i.ingredient_id,i.inventory_movement_id,i.return_of_item_id,
+				       i.amount_source,i.amount_check_status,i.ingredient_id,i.inventory_movement_id,i.return_of_item_id,i.margin_rate,
 				       r.supplier_account_site_id,r.status receipt_status,
 				       COALESCE(oi.product_name_snapshot,oi.supplier_item_code) product_name
 				  FROM tb_goods_receipt_item i

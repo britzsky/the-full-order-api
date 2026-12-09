@@ -119,22 +119,26 @@ class RealMigrationSqlTest {
 	 * 손으로 고쳤거나, 운영 쪽을 고치고 다시 안 만들었거나, 운영 쪽에 없는 파일이 남아 있으면 실패.
 	 */
 	@Test
-	void devMigrationsAreGeneratedCopies() throws Exception {
-		Path dev = Path.of("ddl-source", "dev_migrations");
+	void migrationCopiesAreGenerated() throws Exception {
+		// 개발(dev_migrations, 2026-12-08)·로컬(local_migrations, 2026-12-09) 사본 = 운영 파일 + 머리 한 줄 + USE the_full_order
 		List<String> realNames = migrations().stream().map(p -> p.getFileName().toString()).toList();
-		List<String> devNames;
-		try (Stream<Path> s = Files.list(dev)) {
-			devNames = s.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".sql")).sorted().toList();
-		}
-		assertThat(devNames).as("dev_migrations 파일 목록이 real_migrations와 다름 → build_real_sql.py 다시 실행").isEqualTo(realNames);
-		for (String name : realNames) {
-			String real = read(DIR.resolve(name));
-			String nl = real.contains("\r\n") ? "\r\n" : "\n";
-			String header = ("-- 개발 스키마 the_full_order용 — scripts/real_db/build_real_sql.py가 real_migrations/" + name
-					+ "에서 자동 생성. 손으로 고치지 말 것.\n").replace("\n", nl);
-			String expected = header + real.replaceAll("\\bthe_full_order_real\\b", "the_full_order");
-			assertThat(read(dev.resolve(name))).as("dev_migrations/" + name + "이 운영 파일의 사본과 다름 → build_real_sql.py 다시 실행")
-					.isEqualTo(expected);
+		for (String[] copy : new String[][] { { "dev_migrations", "개발 스키마" }, { "local_migrations", "로컬 스키마" } }) {
+			Path dir = Path.of("ddl-source", copy[0]);
+			List<String> names;
+			try (Stream<Path> s = Files.list(dir)) {
+				names = s.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".sql")).sorted().toList();
+			}
+			assertThat(names).as(copy[0] + " 파일 목록이 real_migrations와 다름 → build_real_sql.py 다시 실행").isEqualTo(realNames);
+			for (String name : realNames) {
+				String real = read(DIR.resolve(name));
+				String nl = real.contains("\r\n") ? "\r\n" : "\n";
+				String header = ("-- " + copy[1] + " the_full_order용 — scripts/real_db/build_real_sql.py가 real_migrations/" + name
+						+ "에서 자동 생성. 손으로 고치지 말 것.\n").replace("\n", nl);
+				String expected = header + real.replaceAll("\\bthe_full_order_real\\b", "the_full_order");
+				assertThat(read(dir.resolve(name))).as(copy[0] + "/" + name + "이 운영 파일의 사본과 다름 → build_real_sql.py 다시 실행")
+						.isEqualTo(expected);
+			}
+			assertThat(read(dir.resolve("README.md"))).as(copy[0] + "/README.md 적용 기록에 빠진 파일").contains(realNames);
 		}
 	}
 

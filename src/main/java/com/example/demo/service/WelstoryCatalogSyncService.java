@@ -339,6 +339,11 @@ public class WelstoryCatalogSyncService {
 		// 실무에서 식재료군으로 쓰기 좋은 classB를 우선 사용하고 원본 계층은 provider_attributes에 보존한다.
 		p.put("category_name",
 				first(row, "classB", "classC", "classA", "classD", "middleCategoryName", "categoryName"));
+		// 도소매 고객사 이익율 분류 = 대분류 classA. 웰스토리는 분류 코드가 없어 이름을 코드로도 쓴다.
+		String classA = first(row, "classA");
+		boolean hasClass = classA != null && !classA.isBlank() && !"null".equals(classA);
+		p.put("supplier_category_code", hasClass ? (classA.length() > 50 ? classA.substring(0, 50) : classA) : null);
+		p.put("supplier_category_name", hasClass ? classA : null);
 		p.put("base_unit", pack.baseUnit());
 		p.put("order_unit", unit);
 		p.put("package_qty", baseQty);

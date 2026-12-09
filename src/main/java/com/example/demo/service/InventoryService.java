@@ -18,6 +18,13 @@ public class InventoryService {
 	InventoryMapper inventoryMapper;
 	private final StockAvailabilityService availability;
 
+	private MarginRateService margins;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	public void setMargins(MarginRateService margins) {
+		this.margins = margins;
+	}
+
 	public InventoryService(InventoryMapper inventoryMapper, StockAvailabilityService availability) {
 		this.inventoryMapper = inventoryMapper;
 		this.availability = availability;
@@ -30,6 +37,9 @@ public class InventoryService {
 		resultList = inventoryMapper.AccountInventoryList(paramMap);
 		availability.enrich(resultList, paramMap, false);
 		addOpeningEstimates(resultList, paramMap);
+		// 고객사 이익율 포함 재고 금액(현장 응답에서 원래 칸 자리에). 기초재고 입력용 추정 단가(estimated_unit_cost)는 공급가 그대로 둔다.
+		if (margins != null)
+			margins.addIngredientSalePrices(resultList, String.valueOf(paramMap.get("account_id")), "average_unit_cost", "inventory_amount");
 		return resultList;
 	}
 
@@ -78,7 +88,10 @@ public class InventoryService {
 		int offset=Integer.parseInt(String.valueOf(params.getOrDefault("offset",0)));
 		if(limit<1 || limit>200 || offset<0) throw new IllegalArgumentException("이력 조회 범위를 확인해주세요.");
 		query.put("limit",limit);query.put("offset",offset);
-		return inventoryMapper.movements(query);
+		List<Map<String, Object>> rows = inventoryMapper.movements(query);
+		if (margins != null)
+			margins.addIngredientSalePrices(rows, String.valueOf(params.get("account_id")), "unit_cost_snapshot", "amount_delta", "amount");
+		return rows;
 	}
 
 	// 재고 변동 이력과 같은 조건의 구분별 건수·수량·금액 합계

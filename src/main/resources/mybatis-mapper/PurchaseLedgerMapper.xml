@@ -33,6 +33,17 @@
   <sql id="amountColumns">
            COUNT(*) line_count,
            COALESCE(SUM(i.supply_amount),0) supply_amount,COALESCE(SUM(i.vat_amount),0) vat_amount,COALESCE(SUM(i.total_amount),0) total_amount,
+           <!-- 고객사 이익율 포함(입고 줄 margin_rate 스냅샷, 2026-12-08). ASP 화면 '이익율 포함' 보기용. 줄마다 원 단위 반올림 -->
+           COALESCE(SUM(ROUND(i.supply_amount*(1+i.margin_rate/100))),0) with_margin_supply_amount,
+           COALESCE(SUM(ROUND(i.vat_amount*(1+i.margin_rate/100))),0) with_margin_vat_amount,
+           COALESCE(SUM(ROUND(i.total_amount*(1+i.margin_rate/100))),0) with_margin_total_amount,
+           COALESCE(SUM(CASE WHEN i.tax_type='TAXABLE' THEN ROUND(i.supply_amount*(1+i.margin_rate/100)) END),0) with_margin_taxable_supply_amount,
+           COALESCE(SUM(CASE WHEN i.tax_type='TAXABLE' THEN ROUND(i.vat_amount*(1+i.margin_rate/100)) END),0) with_margin_taxable_vat_amount,
+           COALESCE(SUM(CASE WHEN i.tax_type='TAX_FREE' THEN ROUND(i.supply_amount*(1+i.margin_rate/100)) END),0) with_margin_tax_free_supply_amount,
+           COALESCE(SUM(CASE WHEN i.tax_type IS NULL THEN ROUND(i.supply_amount*(1+i.margin_rate/100)) END),0) with_margin_unknown_tax_supply_amount,
+           COALESCE(SUM(CASE WHEN r.purchase_order_id IS NOT NULL THEN ROUND(i.total_amount*(1+i.margin_rate/100)) END),0) with_margin_order_total_amount,
+           COALESCE(SUM(CASE WHEN r.purchase_order_id IS NULL AND r.status&lt;&gt;'HISTORY' THEN ROUND(i.total_amount*(1+i.margin_rate/100)) END),0) with_margin_direct_total_amount,
+           COALESCE(SUM(CASE WHEN r.purchase_order_id IS NULL AND r.status='HISTORY' THEN ROUND(i.total_amount*(1+i.margin_rate/100)) END),0) with_margin_history_total_amount,
            COALESCE(SUM(CASE WHEN i.tax_type='TAXABLE' THEN i.supply_amount END),0) taxable_supply_amount,
            COALESCE(SUM(CASE WHEN i.tax_type='TAXABLE' THEN i.vat_amount END),0) taxable_vat_amount,
            COALESCE(SUM(CASE WHEN i.tax_type='TAX_FREE' THEN i.supply_amount END),0) tax_free_supply_amount,
@@ -82,6 +93,9 @@
            r.purchase_order_id,po.client_ord,oi.client_ord_item,
            p.supplier_item_code,COALESCE(oi.product_name_snapshot,p.product_name) product_name,
            i.received_qty,i.order_unit,i.unit_price,i.supply_amount,i.vat_amount,i.total_amount,
+           i.margin_rate,ROUND(i.unit_price*(1+i.margin_rate/100)) with_margin_unit_price,
+           ROUND(i.supply_amount*(1+i.margin_rate/100)) with_margin_supply_amount,ROUND(i.vat_amount*(1+i.margin_rate/100)) with_margin_vat_amount,
+           ROUND(i.total_amount*(1+i.margin_rate/100)) with_margin_total_amount,
            i.tax_type,i.amount_source,i.amount_check_status,DATE_FORMAT(i.amount_checked_at,'%Y-%m-%d %H:%i') amount_checked_at,
            (SELECT COALESCE(SUM(b.supply_amount),0) FROM tb_supplier_bill_line b WHERE b.purchase_order_item_id=i.purchase_order_item_id
              AND i.purchase_order_item_id IS NOT NULL) bill_supply_amount,

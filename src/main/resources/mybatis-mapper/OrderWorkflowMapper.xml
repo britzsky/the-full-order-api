@@ -26,7 +26,11 @@
            COALESCE((SELECT a.account_name FROM the_full.tb_account a WHERE a.account_id=po.account_id LIMIT 1),(SELECT oa.account_name FROM tb_order_account oa WHERE oa.account_id=po.account_id LIMIT 1)) account_name,
            (SELECT ss.external_site_name FROM tb_supplier_account_site ss
              WHERE ss.account_id=po.account_id AND ss.supplier_id=po.supplier_id AND ss.external_site_code=po.sold_to
-             ORDER BY ss.active_yn DESC LIMIT 1) site_name
+             ORDER BY ss.active_yn DESC LIMIT 1) site_name,
+           <!-- 이익율 포함 합계(품목 스냅샷 기준). 현장 사용자 응답에서는 total_amount 자리에 들어간다(SalePriceResponseAdvice) -->
+           (SELECT COALESCE(SUM(CASE WHEN oi.margin_rate=0 THEN oi.line_amount
+                                     ELSE ROUND(ROUND(oi.unit_price_snapshot*(1+oi.margin_rate/100))*oi.order_qty) END),0)
+              FROM tb_account_purchase_order_item oi WHERE oi.purchase_order_id=po.purchase_order_id) with_margin_total_amount
       FROM tb_account_purchase_order po
     JOIN tb_supplier s ON s.supplier_id=po.supplier_id WHERE po.account_id=#{account_id}
     <if test="purchase_order_id != null and purchase_order_id != ''">AND po.purchase_order_id=#{purchase_order_id}</if>
@@ -42,6 +46,9 @@
        favorite_yn: 나만의 식재료(하트). 주인(favorite_owner_type/id)을 넘긴 발주서 목록 조회에서만 채운다 -->
   <select id="items" resultType="map">
     SELECT i.*,po.account_id,po.supplier_id,po.sold_to,po.client_ord,
+           <!-- 이익율 포함 단가·금액(발주서 스냅샷 margin_rate). 현장 응답에서는 원래 칸 자리에 들어간다 -->
+           CASE WHEN i.margin_rate=0 THEN i.unit_price_snapshot ELSE ROUND(i.unit_price_snapshot*(1+i.margin_rate/100)) END with_margin_unit_price_snapshot,
+           CASE WHEN i.margin_rate=0 THEN i.line_amount ELSE ROUND(ROUND(i.unit_price_snapshot*(1+i.margin_rate/100))*i.order_qty) END with_margin_line_amount,
            NULLIF(i.source_ingredient_id,'') ingredient_id,
            COALESCE(ai.ingredient_name_std,ai.ingredient_name_raw) ingredient_name,ai.base_unit ingredient_base_unit,
            COALESCE(i.product_name_snapshot,p.product_name) product_name,p.base_qty product_base_qty,p.base_unit product_base_unit,
@@ -69,10 +76,11 @@
     INSERT INTO tb_account_purchase_order_item
     (purchase_order_id,client_ord_item,supplier_product_id,menu_id,supplier_item_code,order_qty,order_unit,
      base_qty_per_order_unit,base_unit,unit_price_snapshot,line_amount,item_status,
-     source_ingredient_id,product_name_snapshot,product_snapshot,delivery_type,delivery_type_raw)
+     source_ingredient_id,product_name_snapshot,product_snapshot,delivery_type,delivery_type_raw,margin_rate)
     VALUES(#{purchase_order_id},#{client_ord_item},#{supplier_product_id},NULLIF(#{menu_id},''),#{supplier_item_code},#{order_qty},#{order_unit},
       #{base_qty},#{base_unit},#{purchase_price},#{line_amount},'SENDING',
-      NULLIF(#{source_ingredient_id},''),#{product_name_snapshot},#{product_snapshot},#{delivery_type_code},NULLIF(TRIM(#{delivery_type}),''))
+      NULLIF(#{source_ingredient_id},''),#{product_name_snapshot},#{product_snapshot},#{delivery_type_code},NULLIF(TRIM(#{delivery_type}),''),
+      COALESCE(#{margin_rate},0))
   </insert>
   <update id="updateOrder">
     UPDATE tb_account_purchase_order SET status=#{status},supplier_result_code=#{supplier_result_code},

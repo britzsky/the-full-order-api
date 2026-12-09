@@ -11,6 +11,13 @@ import com.example.demo.mapper.ProcurementCrudMapper;
 public class ProcurementCrudService {
 	private final ProcurementCrudMapper m;
 
+	private MarginRateService margins;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	public void setMargins(MarginRateService margins) {
+		this.margins = margins;
+	}
+
 	public ProcurementCrudService(ProcurementCrudMapper m) {
 		this.m = m;
 	}
@@ -102,6 +109,9 @@ public class ProcurementCrudService {
 		required(b, "purchase_order_id", "client_ord_item", "supplier_product_id", "supplier_item_code",
 				"order_qty", "order_unit", "base_qty_per_order_unit", "base_unit", "unit_price_snapshot",
 				"line_amount");
+		// 고객사 이익율 스냅샷(발주서 거래처 기준)
+		if (margins != null && b.get("margin_rate") == null)
+			b.put("margin_rate", margins.rateForOrder(b.get("purchase_order_id"), b.get("supplier_product_id")));
 		m.insertOrderItem(b);
 		return ok(b.get("purchase_order_item_id"));
 	}

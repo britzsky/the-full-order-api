@@ -30,6 +30,9 @@ public class OrderWorkflowService {
     private OurhomeOrderAdapter ourhome;
     @org.springframework.beans.factory.annotation.Autowired
     public void setOurhome(OurhomeOrderAdapter ourhome) { this.ourhome = ourhome; }
+    private MarginRateService margins;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMargins(MarginRateService margins) { this.margins = margins; }
 
 	public OrderWorkflowService(OrderWorkflowMapper mapper, SupplierIntegrationMapper catalog,
 			WelstoryItemLookupService api, ObjectMapper json, PlatformTransactionManager manager,
@@ -106,6 +109,8 @@ public class OrderWorkflowService {
 		List<Map<String, Object>> rows = new ArrayList<>();
 		Set<String> ingredientIds = new HashSet<>();
 		BigDecimal total = BigDecimal.ZERO;
+		// 현장 화면은 이익율 포함가를 보므로 expected_price가 판매가일 수 있다(SalePriceResponseAdvice)
+		MarginRateService.Rates expectedRates = margins == null ? MarginRateService.Rates.NONE : margins.forAccount(account);
 		for (JsonNode item : items) {
 			String code = item.hasNonNull("supplier_item_code") ? required(item, "supplier_item_code") : required(item, "welstory_item_code");
 			Map<String, Object> query = new LinkedHashMap<>();
@@ -159,7 +164,9 @@ public class OrderWorkflowService {
 				throw new IllegalArgumentException("상품 응답 코드가 다릅니다.");
 			if (data.hasNonNull("price") && number(data.path("price").asText()).compareTo(price) != 0)
 				throw new IllegalArgumentException("가격이 변경되었습니다. 상품 정보를 동기화한 후 다시 확인하세요: " + code);
-			if (item.hasNonNull("expected_price") && number(item.path("expected_price").asText()).compareTo(price) != 0)
+			if (item.hasNonNull("expected_price") && number(item.path("expected_price").asText()).compareTo(price) != 0
+					&& (margins == null || expectedRates.empty() || number(item.path("expected_price").asText()).compareTo(MarginRateService.salePrice(price,
+							margins.rateForProduct(expectedRates, row.get("supplier_id"), row.get("supplier_product_id")))) != 0))
 				throw new IllegalArgumentException("화면의 가격이 변경되었습니다. 다시 조회하세요: " + code);
 			if (data.hasNonNull("minQntty") && data.hasNonNull("orderIncrs"))
 				validateQuantity(qty, number(data.path("minQntty").asText()), number(data.path("orderIncrs").asText()),
@@ -232,6 +239,11 @@ public class OrderWorkflowService {
 					p.put("request_payload", request.toString());
 					p.put("fingerprint", digest(request.toString()));
 				}
+				// 고객사 이익율 스냅샷(발주서 만들 때 고정). 공급사 전송·line_amount는 공급가 그대로.
+				MarginRateService.Rates rates = margins == null ? MarginRateService.Rates.NONE : margins.forAccount(account);
+				for (Map<String, Object> row : rows)
+					row.put("margin_rate", margins == null ? java.math.BigDecimal.ZERO
+							: margins.rateForProduct(rates, row.get("supplier_id"), row.get("supplier_product_id")));
 				mapper.insertOrder(p);
 				rows.forEach(mapper::insertItem);
 				mapper.insertExchange(p);

@@ -111,6 +111,7 @@ public class ReceivingShortageService {
 			result.put("shortage_qty", qty);
 			result.put("order_unit", line.get("order_unit"));
 			result.put("shortage_amount", qty.multiply(number(line.get("unit_price_snapshot"))));
+			result.put("with_margin_shortage_amount", qty.multiply(number(line.get("with_margin_unit_price_snapshot"))));
 			result.put("item_status", status);
 			done.add(result);
 		}
@@ -158,6 +159,7 @@ public class ReceivingShortageService {
 				       oi.purchase_order_item_id,oi.client_ord_item,oi.supplier_item_code,
 				       COALESCE(oi.product_name_snapshot,p.product_name) product_name,oi.order_qty,oi.received_order_qty,
 				       oi.shortage_order_qty,oi.order_unit,oi.unit_price_snapshot,oi.item_status,
+				       @SALE_UNIT@ with_margin_unit_price_snapshot,
 				       oi.delivery_type,COALESCE(oi.delivery_type_raw,o.delivery_type) delivery_type_raw
 				  FROM tb_account_purchase_order po
 				  JOIN tb_supplier s ON s.supplier_id=po.supplier_id
@@ -172,7 +174,8 @@ public class ReceivingShortageService {
 				   AND oi.received_order_qty+oi.shortage_order_qty<oi.order_qty
 				 ORDER BY po.requested_delivery_date,po.purchase_order_id,oi.purchase_order_item_id
 				 LIMIT 2000
-				""".replace("@PRICE_SITE_JOIN@", SupplierPriceSite.join("ss")).replace("@PRICE_SITE_ID@", SupplierPriceSite.id("ss")),
+				""".replace("@PRICE_SITE_JOIN@", SupplierPriceSite.join("ss")).replace("@PRICE_SITE_ID@", SupplierPriceSite.id("ss"))
+				.replace("@SALE_UNIT@", MarginRateService.saleUnitSql("oi")),
 				account, to.toString());
 		Map<Object, List<Map<String, Object>>> situations = situationsByItem(account);
 		int waiting = 0, check = 0, reported = 0;
@@ -187,6 +190,7 @@ public class ReceivingShortageService {
 					.subtract(number(row.get("shortage_order_qty")));
 			item.put("remaining_qty", remaining);
 			item.put("remaining_amount", remaining.multiply(number(row.get("unit_price_snapshot"))));
+			item.put("with_margin_remaining_amount", remaining.multiply(number(row.get("with_margin_unit_price_snapshot"))));
 			LocalDate expected = LocalDate.parse(text(row.get("delivery_date")));
 			List<Map<String, Object>> related = situations.getOrDefault(row.get("purchase_order_item_id"), List.of());
 			Map<String, Object> missing = null;
@@ -236,6 +240,7 @@ public class ReceivingShortageService {
 				       oi.supplier_item_code,COALESCE(oi.product_name_snapshot,p.product_name) product_name,oi.order_unit,
 				       oi.order_qty,oi.received_order_qty,oi.shortage_order_qty,oi.unit_price_snapshot,
 				       oi.shortage_order_qty*oi.unit_price_snapshot shortage_amount,i.action_note reason,
+				       @SALE_UNIT@ with_margin_unit_price_snapshot,oi.shortage_order_qty*@SALE_UNIT@ with_margin_shortage_amount,
 				       JSON_UNQUOTE(JSON_EXTRACT(i.provider_attributes,'$.source')) source,
 				       JSON_UNQUOTE(JSON_EXTRACT(i.provider_attributes,'$.contact_name')) contact_name,
 				       JSON_UNQUOTE(JSON_EXTRACT(i.provider_attributes,'$.user_id')) user_id,
@@ -251,7 +256,7 @@ public class ReceivingShortageService {
 				   AND po.requested_delivery_date>=?
 				 ORDER BY po.requested_delivery_date DESC,i.purchase_order_id,oi.purchase_order_item_id
 				 LIMIT 300
-				""", account, from.toString());
+				""".replace("@SALE_UNIT@", MarginRateService.saleUnitSql("oi")), account, from.toString());
 	}
 
 	private Map<Object, List<Map<String, Object>>> situationsByItem(String account) {
@@ -445,9 +450,10 @@ public class ReceivingShortageService {
 	private Map<String, Object> lockItem(String orderId, String sequence) {
 		List<Map<String, Object>> found = jdbc.queryForList("""
 				SELECT oi.purchase_order_item_id,oi.client_ord_item,oi.order_qty,oi.received_order_qty,oi.shortage_order_qty,
-				       oi.item_status,oi.order_unit,oi.unit_price_snapshot,COALESCE(oi.product_name_snapshot,oi.supplier_item_code) product_name
+				       oi.item_status,oi.order_unit,oi.unit_price_snapshot,COALESCE(oi.product_name_snapshot,oi.supplier_item_code) product_name,
+				       @SALE_UNIT@ with_margin_unit_price_snapshot
 				  FROM tb_account_purchase_order_item oi WHERE oi.purchase_order_id=? AND oi.client_ord_item=? FOR UPDATE
-				""", orderId, sequence);
+				""".replace("@SALE_UNIT@", MarginRateService.saleUnitSql("oi")), orderId, sequence);
 		if (found.isEmpty())
 			throw new IllegalArgumentException("발주서에 없는 품목입니다.");
 		return found.get(0);

@@ -48,7 +48,7 @@
              WHERE po.account_id=ss.account_id AND oi.supplier_product_id=p.supplier_product_id
                AND oi.source_ingredient_id IS NOT NULL AND oi.item_status NOT IN ('FAILED','CANCELED')) usual_ingredient_ids,
            p.image_url,p.thumbnail_url,p.product_name,p.order_unit,p.package_qty,p.package_unit,p.base_qty,p.base_unit,
-           p.base_qty product_base_qty,p.base_unit product_base_unit,p.alt_base_qty,p.alt_base_unit,p.tax_type,
+           p.base_qty product_base_qty,p.base_unit product_base_unit,p.alt_base_qty,p.alt_base_unit,p.tax_type,p.supplier_category_code,
            o.delivery_type,o.lead_time_days,o.cutoff_code,o.cutoff_time,o.minimum_order_qty,o.order_increment_qty,
            o.decimal_order_allowed,o.product_status,o.status_reason,o.valid_from,o.valid_to,o.last_synced_at,
            pr.purchase_price,pr.currency,pr.effective_from price_effective_from,pr.effective_to price_effective_to,
@@ -259,9 +259,11 @@
   <insert id="upsertSupplierProduct" parameterType="map">
     INSERT INTO tb_supplier_ingredient_product
       (supplier_id,ingredient_id,supplier_item_code,product_name,order_unit,package_qty,package_unit,base_qty,base_unit,
-       alt_base_qty,alt_base_unit,minimum_order_qty,order_multiple_qty,tax_type,active_yn,user_id,image_url,thumbnail_url)
+       alt_base_qty,alt_base_unit,minimum_order_qty,order_multiple_qty,tax_type,active_yn,user_id,image_url,thumbnail_url,
+       supplier_category_code,supplier_category_name)
     VALUES(#{supplier_id},#{ingredient_id},#{supplier_item_code},#{product_name},#{order_unit},#{package_qty},#{package_unit},
-      #{base_qty},#{base_unit},#{alt_base_qty},#{alt_base_unit},#{minimum_order_qty},#{order_increment_qty},#{tax_type},#{active_yn},#{user_id},#{image_url},#{thumbnail_url})
+      #{base_qty},#{base_unit},#{alt_base_qty},#{alt_base_unit},#{minimum_order_qty},#{order_increment_qty},#{tax_type},#{active_yn},#{user_id},#{image_url},#{thumbnail_url},
+      #{supplier_category_code},#{supplier_category_name})
     ON DUPLICATE KEY UPDATE
       <!-- 규격을 못 읽어 0으로 저장된 상품만 대표 규격을 다시 채운다. 이미 규격이 있는 상품은 재고·이력 단위가 바뀌지 않게 유지.
            MySQL은 왼쪽부터 대입하므로 base_qty 조건을 쓰는 항목을 base_qty보다 먼저 둔다. -->
@@ -273,7 +275,10 @@
       product_name=VALUES(product_name),minimum_order_qty=VALUES(minimum_order_qty),
       image_url=IF(#{images_provided},VALUES(image_url),image_url),
       thumbnail_url=IF(#{images_provided},VALUES(thumbnail_url),thumbnail_url),
-      order_multiple_qty=VALUES(order_multiple_qty),tax_type=VALUES(tax_type),active_yn=VALUES(active_yn),user_id=VALUES(user_id)
+      order_multiple_qty=VALUES(order_multiple_qty),tax_type=VALUES(tax_type),active_yn=VALUES(active_yn),user_id=VALUES(user_id),
+      <!-- 공급사 대분류(도소매 이익율 분류): 응답에 없으면 기존 값 유지 -->
+      supplier_category_code=COALESCE(VALUES(supplier_category_code),supplier_category_code),
+      supplier_category_name=COALESCE(VALUES(supplier_category_name),supplier_category_name)
   </insert>
   <select id="supplierProductId" parameterType="map" resultType="long">
     SELECT supplier_product_id FROM tb_supplier_ingredient_product
@@ -334,11 +339,13 @@
       (goods_receipt_id,purchase_order_item_id,supplier_product_id,provider_line_key,ordered_qty,received_qty,
        order_unit,base_received_qty,base_unit,unit_price,supply_amount,vat_amount,total_amount,
        tax_type,amount_source,amount_check_status,
-       traceability_no,traceability_type,lot_no,expiration_date,ingredient_id,reconciliation_status,provider_attributes)
+       traceability_no,traceability_type,lot_no,expiration_date,ingredient_id,reconciliation_status,provider_attributes,margin_rate)
     VALUES(#{goods_receipt_id},#{purchase_order_item_id},#{supplier_product_id},#{provider_line_key},#{ordered_qty},#{received_qty},
        #{order_unit},#{base_received_qty},#{base_unit},#{unit_price},#{supply_amount},#{vat_amount},#{total_amount},
        #{tax_type,jdbcType=VARCHAR},COALESCE(#{amount_source,jdbcType=VARCHAR},'SUPPLIER'),#{amount_check_status,jdbcType=VARCHAR},
-       #{traceability_no},#{traceability_type},#{lot_no},#{expiration_date},#{ingredient_id},#{reconciliation_status},#{provider_attributes})
+       #{traceability_no},#{traceability_type},#{lot_no},#{expiration_date},#{ingredient_id},#{reconciliation_status},#{provider_attributes},
+       <!-- 이익율 스냅샷: 발주 줄 값을 그대로(발주 없는 입고는 0) -->
+       COALESCE((SELECT poi.margin_rate FROM tb_account_purchase_order_item poi WHERE poi.purchase_order_item_id=#{purchase_order_item_id}),0))
   </insert>
   <!-- 입고 머리 합계 = 줄 합계(ASP 2026-11-23: insertGoodsReceipt는 INSERT IGNORE라 첫 줄 금액만 들어갔다) -->
   <update id="refreshReceiptTotals" parameterType="map">

@@ -175,6 +175,10 @@ public class OurhomeCatalogSyncService {
         p.put("minimum_order_qty",step); p.put("order_increment_qty",step); p.put("lead_time_days",deadline==null?0:deadline.days());
         p.put("tax_type","Y".equals(row.get("taxYn"))?"Full tax":"N".equals(row.get("taxYn"))?"No tax":"UNKNOWN");
         p.putAll(OurhomeProductImages.from(row));
+        // 대분류(goodcdClass2 코드·goodnmClass2 이름): 도소매 고객사 이익율 분류. 없으면 기존 값 유지(NULL).
+        String classCode=text(row.get("goodcdClass2")), className=text(row.get("goodnmClass2"));
+        p.put("supplier_category_code",classCode.isEmpty()?null:classCode);
+        p.put("supplier_category_name",classCode.isEmpty()?null:(className.isEmpty()?classCode:className));
         mapper.upsertSupplierProduct(p); p.put("supplier_product_id",mapper.supplierProductId(p));
         mapper.refreshUnusedOurhomePack(p);
         packs.stream().filter(option -> option.baseUnit().equals("g")).findFirst().ifPresent(mass -> {

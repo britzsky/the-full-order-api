@@ -366,6 +366,9 @@ public class ShortageProcurementService {
 		c.put("recommended_qty", qty);
 		c.put("quantity_basis", manual ? "MANUAL" : "CALCULATED");
 		c.put("estimated_amount", qty.multiply(number(offer.get("purchase_price"))).setScale(2, RoundingMode.HALF_UP));
+		// 고객사 이익율 포함 예상 금액(현장 응답에서 estimated_amount 자리에)
+		if (offer.get("with_margin_purchase_price") != null)
+			c.put("with_margin_estimated_amount", qty.multiply(number(offer.get("with_margin_purchase_price"))).setScale(0, RoundingMode.HALF_UP));
 		return c;
 	}
 
@@ -396,7 +399,7 @@ public class ShortageProcurementService {
 			throw new IllegalArgumentException("발주할 식재료 선택 요망");
 		Set<String> seen = new HashSet<>();
 		List<Map<String, Object>> rows = new ArrayList<>();
-		BigDecimal total = BigDecimal.ZERO;
+		BigDecimal total = BigDecimal.ZERO, saleTotal = BigDecimal.ZERO;
 		for (JsonNode selection : selections) {
 			String id = selection.path("ingredient_id").asText();
 			if (!seen.add(id))
@@ -429,6 +432,10 @@ public class ShortageProcurementService {
 			row.put("order_qty", qty);
 			BigDecimal amount = qty.multiply(number(offer.get("purchase_price"))).setScale(2, RoundingMode.HALF_UP);
 			row.put("item_amount", amount);
+			BigDecimal saleAmount = offer.get("with_margin_purchase_price") == null ? amount
+					: qty.multiply(number(offer.get("with_margin_purchase_price"))).setScale(0, RoundingMode.HALF_UP);
+			row.put("with_margin_item_amount", saleAmount);
+			saleTotal = saleTotal.add(saleAmount);
 			row.put("ordered_base_qty", qty.multiply(number(offer.get("package_base_qty"))));
 			row.put("tax_type", text(offer.get("tax_type")));
 			// Supplier documentation specifies tax classification, but not whether price
@@ -439,7 +446,7 @@ public class ShortageProcurementService {
 			rows.add(row);
 			total = total.add(amount);
 		}
-		return Map.of("criteria", result.get("criteria"), "items", rows, "item_amount", total);
+		return Map.of("criteria", result.get("criteria"), "items", rows, "item_amount", total, "with_margin_item_amount", saleTotal);
 	}
 
 	public void validateSubmission(Map<String, Object> criteria, List<Map<String, Object>> rows) {

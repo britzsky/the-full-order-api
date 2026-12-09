@@ -69,7 +69,9 @@ public class WorkspaceAccess {
             // 고객사 초기 세팅: 공급사 구매 이력 가져오기·식재료 연결·단가 이력(2026-11-19)
             || path.startsWith("/v2/purchase-history")
             // 매입 관리(ASP, 2026-11-23): 우선 본사만(사용자 결정)
-            || path.startsWith("/v2/purchase-ledger");
+            || path.startsWith("/v2/purchase-ledger")
+            // 고객사 이익율 설정(2026-12-08): 본사만. 현장은 이익율 포함가만 본다
+            || path.startsWith("/v2/margin-rates");
         if(headquarters) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"본사 담당자만 사용할 수 있습니다.");
     }
     public void checkAccount(WorkspaceUser user,String account) {

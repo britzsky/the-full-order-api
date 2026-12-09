@@ -216,7 +216,9 @@ public class OurhomeSiteService {
         var products = fields(result, List.of("goodcd", "goodnm", "goodsz", "goodSz", "boxInQty", "originPlaceNm",
                 "taxYn", "salsUcost", "salsUcostKg", "SALS_UCOST_KG", "orderdtInfo", "ordInfo", "keepTemp", "deliveyType",
                 "odrUnit", "odrConvqty", "goodStatus", "goodStatusNm", "vanNm", "unquantityYn",
-                "odrupYn", "odrupYnDesc", "decOdrupYn", "ordTime", "img1", "img2", "imageRoute"));
+                "odrupYn", "odrupYnDesc", "decOdrupYn", "ordTime", "img1", "img2", "imageRoute",
+                // 대분류(도소매 고객사 이익율 분류). 처음 받는 날은 원문이 달라져 상품을 한 번씩 다시 저장한다.
+                "goodcdClass2", "goodnmClass2"));
         for (var product : products) {
             if (product.get("goodsz").isBlank()) product.put("goodsz", product.get("goodSz"));
             if (product.get("salsUcostKg").isBlank()) product.put("salsUcostKg", product.get("SALS_UCOST_KG"));

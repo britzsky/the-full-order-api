@@ -16,6 +16,13 @@ public class SupplierIntegrationService {
 	private final SupplierSiteService siteService;
 	private com.example.demo.mapper.FavoriteMapper favorites;
 
+	private MarginRateService margins;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	public void setMargins(MarginRateService margins) {
+		this.margins = margins;
+	}
+
 	public SupplierIntegrationService(SupplierIntegrationMapper mapper, SupplierSiteService siteService) {
 		this.mapper = mapper;
 		this.siteService = siteService;
@@ -185,6 +192,9 @@ public class SupplierIntegrationService {
 			ProductIngredientGuess.apply(rows, ProductIngredientGuess.ingredients(mapper.ingredientGuessIngredients(query)),
 					mapper.ingredientGuessFacts(query));
 		}
+		// 고객사 이익율 포함 단가(현장 응답에서는 purchase_price 자리에 들어간다)
+		if (margins != null && !rows.isEmpty())
+			margins.addSalePrices(rows, margins.forAccount(java.util.Objects.toString(params.get("account_id"), "")), "purchase_price");
 		return rows;
 	}
 
