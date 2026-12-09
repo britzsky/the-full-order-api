@@ -23,7 +23,7 @@ class LocalWorkspaceReadOnlyTest {
     @Test void workspaceHistoryAndOwnershipQueriesMatchLocalSchema() throws Exception {
         Path resources=Path.of("src/main/resources");
         Properties props=new Properties();
-        for(String file:List.of("application.properties","application-secret.properties","application-local.properties")) {
+        for(String file:List.of("application.properties","application.properties_local","application-secret.properties","application-local.properties")) {
             try(var reader=Files.newBufferedReader(resources.resolve(file))){props.load(reader);}
         }
         String url=props.getProperty("spring.datasource.url");
@@ -59,6 +59,19 @@ class LocalWorkspaceReadOnlyTest {
                 var filtered=Map.<String,Object>of("account_id","__READONLY_NONEXISTENT__","keyword","양파","movement_types",java.util.List.of("IN","OUT"),"ingredient_id","X","limit",50,"offset",0);
                 assertThat(sql.getMapper(InventoryMapper.class).movements(filtered)).isEmpty();
                 assertThat(sql.getMapper(InventoryMapper.class).movementSummary(filtered)).isEmpty();
+                assertThat(sql.getMapper(InventoryMapper.class).movementUnknownMarginAmounts(filtered)).isEmpty();
+                // 이익율 근거 칸(입고·반품·식단 사용 LOT)이 붙은 이력·합계 SQL을 이력이 가장 많은 실제 거래처로 돌려 본다(읽기 전용)
+                var busy=jdbc.queryForList("SELECT account_id FROM tb_account_inventory_movement GROUP BY account_id ORDER BY COUNT(*) DESC LIMIT 1",String.class);
+                if(!busy.isEmpty()) {
+                    var real=new java.util.HashMap<String,Object>(Map.of("account_id",busy.get(0),"limit",200,"offset",0));
+                    var rows=sql.getMapper(InventoryMapper.class).movements(real);
+                    var summary=sql.getMapper(InventoryMapper.class).movementSummary(real);
+                    var unknown=sql.getMapper(InventoryMapper.class).movementUnknownMarginAmounts(real);
+                    System.out.println("MARGIN movements="+rows.size()+" rated="+rows.stream().filter(r->r.get("margin_rate")!=null).count()
+                        +" summary="+summary+" unknown="+unknown.size());
+                    assertThat(rows).isNotEmpty();
+                    assertThat(summary).allSatisfy(r->assertThat(r).containsKey("known_margin_sum"));
+                }
                 sql.rollback();
             }
         }

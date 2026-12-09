@@ -56,7 +56,8 @@ public class WorkspaceAccess {
             || path.equals("/Menu/MenuSave") || path.equals("/Menu/RecipeSave")
             || path.startsWith("/v2/ai-usage")
             || (!read && path.equals("/v2/ingredients"))
-            || (!read && path.startsWith("/v2/catalog/"))
+            // 공급사 카탈로그: 상품·가격(공급가)은 조회도 본사만(2026-12-09 이익율 분리). 공급사 목록 조회만 현장 허용
+            || (path.startsWith("/v2/catalog/") && !(read && path.equals("/v2/catalog/suppliers")))
             // 본사 금액대 식단표 템플릿 관리(조회·불러오기는 현장도 가능)
             || (!read && path.startsWith("/v2/meal-plan-templates"))
             // 본사 끼니 종류 관리(조회는 현장도 가능)

@@ -442,6 +442,8 @@ public class ShortageProcurementService {
 			// includes VAT.
 			boolean exempt = "No tax".equalsIgnoreCase(text(offer.get("tax_type")));
 			row.put("supply_amount", exempt ? amount : null);
+			// 현장 응답에서는 supply_amount 자리에 이익율 포함 금액(면세 줄만 값이 있음)
+			if (exempt) row.put("with_margin_supply_amount", saleAmount);
 			row.put("vat_amount", exempt ? BigDecimal.ZERO : null);
 			rows.add(row);
 			total = total.add(amount);

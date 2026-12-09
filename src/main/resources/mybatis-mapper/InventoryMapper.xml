@@ -176,7 +176,12 @@
  <select id="movements" parameterType="map" resultType="hashmap">
   SELECT pg.*,
          ms.meal_date,COALESCE(sm.meal_slot_name,ms.meal_slot) meal_slot_name,mm.menu_name,
-         gr.receipt_date,po.client_ord,po.purchase_order_id,po.requested_delivery_date
+         gr.receipt_date,po.client_ord,po.purchase_order_id,po.requested_delivery_date,
+         <!-- 고객사 이익율(2026-12-09): 이 줄 금액의 근거 이익율. 입고·반품=입고 품목 스냅샷, 식단 사용=사용한 LOT의 입고 이익율, 직접구매=0, 그 밖(조정·기초 등)=NULL(지금 이익율) -->
+         CASE WHEN pg.reference_type IN ('GOODS_RECEIPT','GOODS_RETURN') THEN COALESCE(gri.margin_rate,0)
+              WHEN pg.reference_type='DIRECT_PURCHASE' THEN 0
+              WHEN pg.reference_type='MEAL_SERVICE' AND u.inventory_lot_id IS NOT NULL THEN COALESCE(ugri.margin_rate,0)
+              ELSE NULL END margin_rate
     FROM (
       SELECT m.*,COALESCE(m.product_name_snapshot,p.product_name) product_name,p.supplier_item_code,s.supplier_name,
              COALESCE(ai.ingredient_name_std,ai.ingredient_name_raw,im.ingredient_name_std,im.ingredient_name_raw) ingredient_name
@@ -190,12 +195,30 @@
     LEFT JOIN tb_goods_receipt_item gri ON pg.reference_type IN ('GOODS_RECEIPT','GOODS_RETURN') AND gri.inventory_movement_id=pg.movement_id
     LEFT JOIN tb_goods_receipt gr ON gr.goods_receipt_id=gri.goods_receipt_id
     LEFT JOIN tb_account_purchase_order po ON po.purchase_order_id=gr.purchase_order_id
+    LEFT JOIN tb_account_inventory_lot ul ON ul.inventory_lot_id=u.inventory_lot_id
+    LEFT JOIN tb_goods_receipt_item ugri ON ugri.goods_receipt_item_id=ul.goods_receipt_item_id
    ORDER BY pg.movement_at DESC,pg.movement_id DESC
+ </select>
+ <!-- 고객사 이익율(2026-12-09): 이력 줄 m의 근거 이익율(movements의 margin_rate와 같은 규칙). NULL=근거 없음 -->
+ <sql id="movementMarginRate">(CASE WHEN m.reference_type IN ('GOODS_RECEIPT','GOODS_RETURN') THEN (SELECT COALESCE(MAX(x.margin_rate),0) FROM tb_goods_receipt_item x WHERE x.inventory_movement_id=m.movement_id)
+       WHEN m.reference_type='DIRECT_PURCHASE' THEN 0
+       WHEN m.reference_type='MEAL_SERVICE' THEN (SELECT MAX(CASE WHEN su.inventory_lot_id IS NULL THEN NULL ELSE COALESCE(sx.margin_rate,0) END)
+              FROM tb_account_meal_stock_usage su LEFT JOIN tb_account_inventory_lot sl ON sl.inventory_lot_id=su.inventory_lot_id
+              LEFT JOIN tb_goods_receipt_item sx ON sx.goods_receipt_item_id=sl.goods_receipt_item_id WHERE su.usage_id=m.reference_id)
+       ELSE NULL END)</sql>
+ <select id="movementUnknownMarginAmounts" parameterType="map" resultType="hashmap">
+  SELECT m.movement_type,m.ingredient_id,SUM(COALESCE(m.amount_delta,0)) amount_sum
+  <include refid="movementSource"/>
+  AND <include refid="movementMarginRate"/> IS NULL
+  GROUP BY m.movement_type,m.ingredient_id
  </select>
  <!-- 같은 조건의 구분별 건수·수량·금액 합계. 수량 합은 단위가 하나일 때만 의미가 있어 단위 수를 같이 준다 -->
  <select id="movementSummary" parameterType="map" resultType="hashmap">
   SELECT m.movement_type,COUNT(*) movement_count,SUM(m.quantity_delta) quantity_sum,
-         SUM(COALESCE(m.amount_delta,0)) amount_sum,COUNT(DISTINCT m.base_unit) unit_count,MIN(m.base_unit) base_unit
+         SUM(COALESCE(m.amount_delta,0)) amount_sum,
+         <!-- 고객사 이익율: 근거 이익율이 있는 줄의 이익 금액 합. 근거 없는 줄(조정·기초 등)은 movementUnknownMarginAmounts로 따로 받아 지금 이익율을 곱한다 -->
+         SUM(COALESCE(m.amount_delta,0)*COALESCE(<include refid="movementMarginRate"/>,0)/100) known_margin_sum,
+         COUNT(DISTINCT m.base_unit) unit_count,MIN(m.base_unit) base_unit
   <include refid="movementSource"/>
   GROUP BY m.movement_type
  </select>

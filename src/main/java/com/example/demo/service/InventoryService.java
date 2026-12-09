@@ -37,9 +37,10 @@ public class InventoryService {
 		resultList = inventoryMapper.AccountInventoryList(paramMap);
 		availability.enrich(resultList, paramMap, false);
 		addOpeningEstimates(resultList, paramMap);
-		// 고객사 이익율 포함 재고 금액(현장 응답에서 원래 칸 자리에). 기초재고 입력용 추정 단가(estimated_unit_cost)는 공급가 그대로 둔다.
+		// 고객사 이익율 포함 재고 금액(현장 응답에서 원래 칸 자리에, 2026-12-09): 남은 LOT는 입고 당시 이익율, LOT 없는 금액은 지금 이익율.
+		// 기초재고 입력용 추정 단가(estimated_unit_cost)도 현장에는 이익율 포함으로 보인다(본사는 공급가 그대로).
 		if (margins != null)
-			margins.addIngredientSalePrices(resultList, String.valueOf(paramMap.get("account_id")), "average_unit_cost", "inventory_amount");
+			margins.addInventorySalePrices(resultList, String.valueOf(paramMap.get("account_id")));
 		return resultList;
 	}
 
@@ -89,14 +90,46 @@ public class InventoryService {
 		if(limit<1 || limit>200 || offset<0) throw new IllegalArgumentException("이력 조회 범위를 확인해주세요.");
 		query.put("limit",limit);query.put("offset",offset);
 		List<Map<String, Object>> rows = inventoryMapper.movements(query);
+		// 줄마다 근거 이익율(입고·반품=입고 스냅샷, 식단 사용=사용 LOT의 입고 이익율, 직접구매=0, 그 밖=지금 이익율)
 		if (margins != null)
-			margins.addIngredientSalePrices(rows, String.valueOf(params.get("account_id")), "unit_cost_snapshot", "amount_delta", "amount");
+			margins.addSnapshotSalePrices(rows, String.valueOf(params.get("account_id")), "unit_cost_snapshot", "amount_delta",
+					"average_unit_cost_before", "average_unit_cost_after");
 		return rows;
 	}
 
 	// 재고 변동 이력과 같은 조건의 구분별 건수·수량·금액 합계
 	public List<Map<String, Object>> movementSummary(Map<String, Object> params) {
-		return inventoryMapper.movementSummary(movementFilter(params));
+		Map<String, Object> query = movementFilter(params);
+		List<Map<String, Object>> rows = inventoryMapper.movementSummary(query);
+		addSummarySalePrices(rows, query);
+		return rows;
+	}
+
+	/**
+	 * 고객사 이익율 포함 금액 합(with_margin_amount_sum): 근거 이익율이 있는 줄은 SQL(known_margin_sum), 없는 줄은 식재료별 지금 이익율.
+	 * known_margin_sum은 이익 금액이라 현장이 공급가를 거꾸로 구할 수 있으므로 응답에서 반드시 뺀다.
+	 */
+	private void addSummarySalePrices(List<Map<String, Object>> rows, Map<String, Object> query) {
+		if (rows == null)
+			return;
+		Map<String, BigDecimal> unknownMargin = new java.util.HashMap<>();
+		if (margins != null && !rows.isEmpty()) {
+			var rateOf = margins.currentIngredientRates(String.valueOf(query.get("account_id")));
+			for (Map<String, Object> u : inventoryMapper.movementUnknownMarginAmounts(query)) {
+				BigDecimal rate = rateOf.apply(u.get("ingredient_id"));
+				if (rate.signum() != 0)
+					unknownMargin.merge(String.valueOf(u.get("movement_type")),
+							decimal(u.get("amount_sum")).multiply(rate.movePointLeft(2)), BigDecimal::add);
+			}
+		}
+		for (Map<String, Object> row : rows) {
+			BigDecimal known = decimal(row.remove("known_margin_sum"));
+			if (margins == null)
+				continue;
+			BigDecimal sale = decimal(row.get("amount_sum")).add(known)
+					.add(unknownMargin.getOrDefault(String.valueOf(row.get("movement_type")), BigDecimal.ZERO));
+			row.put("with_margin_amount_sum", sale.setScale(2, RoundingMode.HALF_UP));
+		}
 	}
 
 	private static final java.util.Set<String> MOVEMENT_TYPES=java.util.Set.of("IN","OUT","ADJUST","RETURN","DISCARD","OPENING","SUPPLIER_RETURN");
@@ -121,7 +154,14 @@ public class InventoryService {
 
 	// 거래처별 재고와 분리된 본사 식자재 마스터를 조회한다.
 	public List<Map<String, Object>> ingredientMasters(Map<String, Object> params) {
-		return inventoryMapper.ingredientMasterList(params);
+		List<Map<String, Object>> rows = inventoryMapper.ingredientMasterList(params);
+		// 본사 표준 단가는 공급가 기준 → 현장 응답에서는 뺀다(2026-12-09 사용자: 현장은 공급가를 모른다)
+		if (rows != null && com.example.demo.security.SalePriceResponseAdvice.siteRequest())
+			for (Map<String, Object> row : rows) {
+				row.remove("standard_unit_cost");
+				row.remove("standard_cost_mod_at");
+			}
+		return rows;
 	}
 
 	// 본사 식자재의 기준 단위와 환산값은 메뉴 원가 계산의 기준이므로 저장 전에 필수값을 검증한다.
@@ -257,6 +297,10 @@ public class InventoryService {
 				throw new IllegalArgumentException("입고 단가·본사 표준 단가가 없어 단가를 추정할 수 없습니다. 기준단위당 단가를 직접 입력해주세요.");
 		} else {
 			unitCost = decimal(body.get("unit_cost"));
+			// 현장은 이익율 포함 단가만 보므로 입력값도 이익율 포함가다 → 지금 이익율로 공급가로 되돌려 저장(재고 원가는 공급가 기준)
+			if (margins != null && com.example.demo.security.SalePriceResponseAdvice.siteRequest())
+				unitCost = MarginRateService.supplyOf(unitCost,
+						margins.currentIngredientRate(String.valueOf(stored.get("account_id")), String.valueOf(stored.get("ingredient_id"))));
 		}
 		BigDecimal after = (BigDecimal) body.get("current_base_qty");
 		if (unitCost.signum() < 0 || (after.signum() > 0 && unitCost.signum() == 0))
@@ -269,9 +313,15 @@ public class InventoryService {
 		} catch (org.springframework.dao.DuplicateKeyException e) {
 			throw new IllegalArgumentException("이 재고의 기초재고는 이미 등록되었습니다.");
 		}
-		if (estimated)
-			return Map.of("code", 200, "message", "success", "id", body.get("inventory_balance_id"), "unit_cost", unitCost,
-					"cost_estimated", true);
+		if (estimated) {
+			Map<String, Object> result = new java.util.HashMap<>(Map.of("code", 200, "message", "success", "id", body.get("inventory_balance_id"),
+					"unit_cost", unitCost, "cost_estimated", true));
+			// 현장 응답에서는 unit_cost 자리에 이익율 포함 단가가 들어간다(SalePriceResponseAdvice)
+			if (margins != null)
+				result.put("with_margin_unit_cost", MarginRateService.saleOfExact(unitCost,
+						margins.currentIngredientRate(String.valueOf(stored.get("account_id")), String.valueOf(stored.get("ingredient_id")))));
+			return result;
+		}
 		return ok(body.get("inventory_balance_id"));
 	}
 

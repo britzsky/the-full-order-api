@@ -369,6 +369,54 @@ public class MealPlanV2Service {
 		if (unpriced > 0)
 			message += " · 단가 미등록 식재료 " + unpriced + "건은 원가에 빠져 있음";
 		result.put("message", message);
+		if (com.example.demo.security.SalePriceResponseAdvice.siteRequest())
+			return siteBudgetSummary(result, specialOver.signum() > 0, unpriced);
+		return result;
+	}
+
+	/**
+	 * 현장용 주간 식단가 정산(2026-12-09 사용자 결정 A): 초과 여부는 공급가로 판단하되 현장은 공급가를 모르므로
+	 * 원가·차액·남은 금액 같은 금액은 빼고 식단가(예산)와 초과/이내만 준다. 문구에도 금액을 넣지 않는다.
+	 */
+	static Map<String, Object> siteBudgetSummary(Map<String, Object> full, boolean specialOver, int unpriced) {
+		java.util.Set<String> mealKeys = java.util.Set.of("meal_service_id", "meal_date", "weekday", "meal_slot", "meal_slot_code", "meal_slot_name",
+				"slot_kind", "special_yn", "special_note", "meal_budget_per_person", "budget_source", "over_budget", "unpriced_ingredient_count");
+		List<Map<String, Object>> meals = new java.util.ArrayList<>();
+		int overMeals = 0;
+		for (Object o : (List<?>) full.get("meals")) {
+			Map<?, ?> m = (Map<?, ?>) o;
+			Map<String, Object> meal = new java.util.LinkedHashMap<>();
+			for (var e : m.entrySet())
+				if (mealKeys.contains(String.valueOf(e.getKey()))) meal.put(String.valueOf(e.getKey()), e.getValue());
+			if (Boolean.TRUE.equals(m.get("over_budget")) && !"Y".equals(String.valueOf(m.get("special_yn")))) overMeals++;
+			meals.add(meal);
+		}
+		List<Map<String, Object>> days = new java.util.ArrayList<>();
+		for (Object o : (List<?>) full.get("days")) {
+			Map<?, ?> d = (Map<?, ?>) o;
+			Map<String, Object> day = new java.util.LinkedHashMap<>();
+			day.put("meal_date", d.get("meal_date"));
+			day.put("weekday", d.get("weekday"));
+			day.put("budget", d.get("budget"));
+			days.add(day);
+		}
+		boolean over = Boolean.TRUE.equals(full.get("over_budget"));
+		String message = over ? "이번 주 식단가 합계를 넘었습니다 · 다른 식사에서 조절 요망" : "이번 주 식단가 안에 있습니다";
+		if (overMeals > 0)
+			message += " · 식단가를 넘은 끼니 " + overMeals + "개";
+		if (specialOver)
+			message += " (특식 초과는 별도)";
+		if (unpriced > 0)
+			message += " · 단가 미등록 식재료 " + unpriced + "건은 판단에서 빠져 있음";
+		Map<String, Object> result = new java.util.LinkedHashMap<>();
+		result.put("meals", meals);
+		result.put("days", days);
+		result.put("budget_total", full.get("budget_total"));
+		result.put("over_budget", over);
+		result.put("over_meal_count", overMeals);
+		result.put("unpriced_ingredient_count", unpriced);
+		result.put("site_view", true);
+		result.put("message", message);
 		return result;
 	}
 

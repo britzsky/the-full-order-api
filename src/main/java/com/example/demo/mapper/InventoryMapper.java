@@ -44,5 +44,8 @@ public interface InventoryMapper {
 
 	List<Map<String, Object>> movementSummary(Map<String, Object> paramMap);
 
+	/** 근거 이익율이 없는 이력 금액(구분·식재료별). 지금 이익율로 판매가 합을 낸다. */
+	List<Map<String, Object>> movementUnknownMarginAmounts(Map<String, Object> paramMap);
+
 	int insertMovement(Map<String, Object> paramMap);
 }

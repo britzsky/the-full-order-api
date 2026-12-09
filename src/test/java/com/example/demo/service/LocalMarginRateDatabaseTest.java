@@ -108,6 +108,34 @@ class LocalMarginRateDatabaseTest {
 		assertThat((BigDecimal) stock.get(0).get("with_margin_inventory_amount")).isEqualByComparingTo("1250");
 		assertThat((BigDecimal) stock.get(1).get("with_margin_inventory_amount")).isEqualByComparingTo("1250"); // 발주 이력 없음 = 거래처 전체
 
+		// 재고 금액(2026-12-09): 남은 LOT는 입고 당시 이익율, LOT 없는 금액은 지금 이익율(25)
+		jdbc.update("INSERT INTO tb_account_ingredient_master(account_id,ingredient_id,base_unit) VALUES(?,'ONION','g')", account);
+		jdbc.update("INSERT INTO tb_goods_receipt(goods_receipt_id,account_id,supplier_id,provider_receipt_key,receipt_date) VALUES('R1',?,?,'K1',CURDATE())", account, supplier);
+		jdbc.update("INSERT INTO tb_goods_receipt_item(goods_receipt_id,supplier_product_id,provider_line_key,received_qty,order_unit,base_received_qty,base_unit,margin_rate)"
+				+ " VALUES('R1',?,'L20',1,'BOX',1000,'g',20),('R1',?,'L30',1,'BOX',1000,'g',30)", onion, onion);
+		jdbc.update("""
+				INSERT INTO tb_account_inventory_lot(account_id,ingredient_id,goods_receipt_item_id,received_date,received_base_qty,remaining_base_qty,base_unit,receipt_unit_cost)
+				SELECT ?,'ONION',goods_receipt_item_id,CURDATE(),1000,500,'g',CASE provider_line_key WHEN 'L20' THEN 1 ELSE 2 END FROM tb_goods_receipt_item
+				""", account);
+		List<Map<String, Object>> inv = new ArrayList<>(List.of(new HashMap<>(Map.of("ingredient_id", "ONION", "inventory_amount", new BigDecimal("1800"),
+				"current_base_qty", new BigDecimal("1000"), "average_unit_cost", new BigDecimal("1.8")))));
+		svc.addInventorySalePrices(inv, account);
+		// 1800 + 500×1×20% + 500×2×30% + (1800−1500)×25% = 2275
+		assertThat((BigDecimal) inv.get(0).get("with_margin_inventory_amount")).isEqualByComparingTo("2275");
+		assertThat((BigDecimal) inv.get(0).get("with_margin_average_unit_cost")).isEqualByComparingTo("2.275");
+		assertThat((BigDecimal) inv.get(0).get("inventory_amount")).as("공급가 칸은 그대로(본사용)").isEqualByComparingTo("1800");
+		// 장부 금액이 LOT 원가 합보다 작으면 LOT 이익 비율만 줄인다: 1000 + 400×(1000/1500)
+		inv = new ArrayList<>(List.of(new HashMap<>(Map.of("ingredient_id", "ONION", "inventory_amount", new BigDecimal("1000"), "current_base_qty", new BigDecimal("1000")))));
+		svc.addInventorySalePrices(inv, account);
+		assertThat((BigDecimal) inv.get(0).get("with_margin_inventory_amount")).isEqualByComparingTo("1266.67");
+		// 이익율을 바꿔도 이미 입고된 LOT 부분은 그대로, LOT 없는 부분만 새 이익율
+		svc.save(Map.of("scope_type", "ACCOUNT_TYPE", "account_type", type, "margin_rate", "50", "user_id", "HQ"));
+		inv = new ArrayList<>(List.of(new HashMap<>(Map.of("ingredient_id", "ONION", "inventory_amount", new BigDecimal("1800"), "current_base_qty", new BigDecimal("1000")))));
+		svc.addInventorySalePrices(inv, account);
+		assertThat((BigDecimal) inv.get(0).get("with_margin_inventory_amount")).isEqualByComparingTo("2350"); // 1800+100+300+300×50%
+		svc.save(Map.of("scope_type", "ACCOUNT_TYPE", "account_type", type, "margin_rate", "25", "user_id", "HQ"));
+		assertThat(MarginRateService.supplyOf(new BigDecimal("2.5"), new BigDecimal("25"))).isEqualByComparingTo("2");
+
 		// 본사 화면 조회
 		var overview = svc.overview();
 		assertThat((List<?>) overview.get("current")).isNotEmpty();

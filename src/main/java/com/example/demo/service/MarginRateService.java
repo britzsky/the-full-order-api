@@ -213,6 +213,97 @@ public class MarginRateService {
 		}
 	}
 
+	/**
+	 * 재고 목록(식재료당 한 줄)의 이익율 포함 재고 금액·평균 단가(2026-12-09 사용자 결정: 입고 당시 이익율 그대로).
+	 * 남은 LOT마다 "남은 수량 × LOT 입고 단가 × (1 + 그 입고 줄 margin_rate)"를 더한다. 직접 구매 LOT(입고 줄 없음)는 0%(현장이 직접 산 값).
+	 * LOT로 설명되지 않는 나머지(기초재고·이동평균 차이)는 그 식재료의 지금 이익율. 결과는 with_margin_inventory_amount·with_margin_average_unit_cost.
+	 * 이익율 설정이 지금 없어도 예전 발주로 고정된 이익율이 있을 수 있어 항상 계산한다. DB 저장값은 바꾸지 않는다(공급가 그대로).
+	 */
+	public void addInventorySalePrices(List<Map<String, Object>> rows, String accountId) {
+		if (rows == null || rows.isEmpty() || accountId == null || accountId.isBlank()) return;
+		Map<String, BigDecimal[]> lots = new HashMap<>();
+		for (var r : jdbc.queryForList("""
+				SELECT l.ingredient_id,
+				       SUM(l.remaining_base_qty*l.receipt_unit_cost) lot_value,
+				       SUM(l.remaining_base_qty*l.receipt_unit_cost*COALESCE(gri.margin_rate,0)/100) lot_margin
+				  FROM tb_account_inventory_lot l
+				  LEFT JOIN tb_goods_receipt_item gri ON gri.goods_receipt_item_id=l.goods_receipt_item_id
+				 WHERE l.account_id=? AND l.remaining_base_qty>0 AND l.status NOT IN ('CONSUMED','RETURNED','DISCARDED')
+				 GROUP BY l.ingredient_id
+				""", accountId))
+			lots.put(text(r.get("ingredient_id")), new BigDecimal[] { decimal(r.get("lot_value")), decimal(r.get("lot_margin")) });
+		Rates rates = forAccount(accountId);
+		Map<String, BigDecimal> current = rates.empty() ? Map.of() : ingredientRates(rates, accountId);
+		BigDecimal fallback = rates.rate(0, "");
+		for (var row : rows) {
+			String ingredient = text(row.get("ingredient_id"));
+			BigDecimal amount = decimal(row.get("inventory_amount"));
+			if (amount == null) amount = BigDecimal.ZERO;
+			BigDecimal[] lot = lots.getOrDefault(ingredient, new BigDecimal[] { BigDecimal.ZERO, BigDecimal.ZERO });
+			BigDecimal lotValue = lot[0] == null ? BigDecimal.ZERO : lot[0], lotMargin = lot[1] == null ? BigDecimal.ZERO : lot[1];
+			BigDecimal rest = amount.subtract(lotValue);
+			// 평균단가 장부 금액이 LOT 원가 합보다 작으면(조정·폐기 등) LOT 이익율 비율만 남기고 줄인다
+			if (rest.signum() < 0) {
+				lotMargin = lotValue.signum() > 0 && amount.signum() > 0
+						? lotMargin.multiply(amount).divide(lotValue, 6, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+				rest = BigDecimal.ZERO;
+			}
+			BigDecimal restRate = current.getOrDefault(ingredient, fallback);
+			BigDecimal sale = amount.add(lotMargin).add(rest.multiply(restRate.movePointLeft(2))).setScale(2, RoundingMode.HALF_UP);
+			row.put("with_margin_inventory_amount", sale);
+			BigDecimal qty = decimal(row.get("current_base_qty"));
+			if (row.containsKey("average_unit_cost"))
+				row.put("with_margin_average_unit_cost", qty == null || qty.signum() == 0
+						? saleOfExact(row.get("average_unit_cost"), restRate)
+						: sale.divide(qty, 6, RoundingMode.HALF_UP).max(BigDecimal.ZERO));
+			// 기초재고 입력용 추정 단가도 현장에는 이익율 포함으로(지금 이익율 — 아직 고정된 발주가 없는 값)
+			if (row.get("estimated_unit_cost") != null) row.put("with_margin_estimated_unit_cost", saleOfExact(row.get("estimated_unit_cost"), restRate));
+		}
+	}
+
+	/**
+	 * 재고 이력 줄: 줄의 margin_rate(SQL이 근거로 찾은 입고 당시 이익율, 못 찾으면 NULL)를 쓰고, NULL이면 그 식재료의 지금 이익율.
+	 * keys마다 with_margin_X를 붙인다. margin_rate는 현장 응답에서 빠진다(SalePriceResponseAdvice).
+	 */
+	public void addSnapshotSalePrices(List<Map<String, Object>> rows, String accountId, String... keys) {
+		if (rows == null || rows.isEmpty()) return;
+		Rates rates = forAccount(accountId);
+		Map<String, BigDecimal> current = null;
+		BigDecimal fallback = rates.rate(0, "");
+		for (var row : rows) {
+			BigDecimal rate = decimal(row.get("margin_rate"));
+			if (rate == null) {
+				if (current == null) current = rates.empty() ? Map.of() : ingredientRates(rates, accountId);
+				rate = current.getOrDefault(text(row.get("ingredient_id")), fallback);
+			}
+			row.put("margin_rate", rate);
+			for (String k : keys)
+				if (row.get(k) != null) row.put("with_margin_" + k, saleOfExact(row.get(k), rate));
+		}
+	}
+
+	/** 현장이 이익율 포함가로 입력한 단가를 공급가로 되돌린다(기초재고 단가 등). 1원 미만 소수 6자리. */
+	public static BigDecimal supplyOf(BigDecimal saleValue, BigDecimal rate) {
+		if (saleValue == null || rate == null || rate.signum() == 0) return saleValue;
+		return saleValue.divide(BigDecimal.ONE.add(rate.movePointLeft(2)), 6, RoundingMode.HALF_UP);
+	}
+
+	/** 식재료별 지금 이익율 찾기(여러 식재료를 한 번에). 이익율이 없으면 0. */
+	public java.util.function.Function<Object, BigDecimal> currentIngredientRates(String accountId) {
+		Rates rates = forAccount(accountId);
+		if (rates.empty()) return id -> BigDecimal.ZERO;
+		Map<String, BigDecimal> current = ingredientRates(rates, accountId);
+		BigDecimal fallback = rates.rate(0, "");
+		return id -> current.getOrDefault(text(id), fallback);
+	}
+
+	/** 한 식재료의 지금 이익율(식재료 마지막 발주 상품 대분류 → 거래처 전체). */
+	public BigDecimal currentIngredientRate(String accountId, String ingredientId) {
+		Rates rates = forAccount(accountId);
+		if (rates.empty()) return BigDecimal.ZERO;
+		return ingredientRates(rates, accountId).getOrDefault(text(ingredientId), rates.rate(0, ""));
+	}
+
 	/** 단가(원/g 같은 작은 단위 포함)는 반올림하지 않고 비율만 곱한다(소수 6자리). 금액 합계 화면용. */
 	public static BigDecimal saleOfExact(Object amount, BigDecimal rate) {
 		BigDecimal a = decimal(amount);
