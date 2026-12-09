@@ -38,7 +38,9 @@ public class OurhomeCatalogSyncService {
         row.put("price_context_code","DATE"); row.put("provider_attributes",json.valueToTree(site).toString());
         return row;
     }
-    public Map<String,Object> sync(Map<String,Object> input) {
+    public Map<String,Object> sync(Map<String,Object> input) { return sync(input, message -> {}); }
+    /** progress: 진행 문구(상품 받는 중 N/전체 → 저장 중). 백그라운드 작업(OurhomeCatalogSyncJobs)이 화면에 보여 준다. */
+    public Map<String,Object> sync(Map<String,Object> input, java.util.function.Consumer<String> progress) {
         String account=required(input,"account_id"), code=required(input,"siteCode");
         LocalDate date=LocalDate.parse(required(input,"deliveryDate"));
         var site=api.requireSite(code);
@@ -53,11 +55,13 @@ public class OurhomeCatalogSyncService {
             for(var row:page.products()) {
                 if(products.putIfAbsent(row.get("goodcd"),row)!=null) throw new IllegalStateException("중복 상품 페이지입니다. 다시 동기화하세요.");
             }
+            progress.accept("아워홈 상품 목록 받는 중 "+products.size()+" / "+expected+"건");
             if (!page.hasNext()) break;
             cursor=page.nextKey();
             if(!cursors.add(cursor) || ++pages>1000) throw new IllegalStateException("상품 페이지 종료를 확인하지 못했습니다.");
         } while(true);
         if(expected!=products.size()) throw new IllegalStateException("전체 상품 수집 건수가 일치하지 않습니다. 다시 동기화하세요.");
+        progress.accept("상품 "+products.size()+"건 저장 중 (처음이거나 바뀐 상품이 많으면 몇 분 걸립니다)");
         return tx.execute(status -> {
             Map<String,Object> s=new LinkedHashMap<>();
             s.put("supplier_code","OURHOME"); s.put("supplier_name","아워홈"); s.put("user_id",text(input.get("user_id")));
