@@ -10,10 +10,11 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 고객사 이익율(2026-12-08 사용자 결정, 본사만 설정). 표 tb_account_margin_rate는 INSERT만 한다(같은 범위의 최신 줄이 현재 값 = 이력).
  * <ul>
- * <li>범위: 거래처 유형 기본값(ACCOUNT_TYPE, 요양원 1·산업체 4 일괄적용) / 거래처 개별(ACCOUNT, 유형 기본값보다 우선).</li>
- * <li>분류: supplier_id 0·category_code '' = 전체. 도소매(2)는 공급사 상품 대분류(supplier_category_code)별로 정한다.</li>
- * <li>찾는 순서(2026-12-10 사용자 결정: 대분류에서 따로 정한 값은 거래처 '전체'보다 먼저): 거래처+대분류 → 유형+대분류 →
- * 거래처+공급사 전체 → 거래처 전체 → 유형+공급사 전체 → 유형 전체 → 0%(공급가 그대로).
+ * <li>범위(2026-12-10 사용자 결정): 거래처 유형 기본값(ACCOUNT_TYPE)은 요양원 1·산업체 4·학교 5의 '전체' 한 값만(도소매·프랜차이즈는 유형 기본값 없음) /
+ * 거래처 개별(ACCOUNT, 모든 유형): '이 거래처 전체' + 필요하면 공급사 상품 대분류(supplier_category_code) 몇 개만 따로.</li>
+ * <li>분류: supplier_id 0·category_code '' = 전체.</li>
+ * <li>찾는 순서: 거래처+대분류 → 거래처+공급사 전체 → 거래처 전체 → 유형 기본값(1·4·5만) → 0%(공급가 그대로).
+ * 거래처 '전체'를 넣으면 따로 넣지 않은 대분류는 모두 그 값을 따른다. 예전에 저장된 유형의 대분류·공급사 줄, 도소매·프랜차이즈 유형 기본값은 쓰지 않는다.
  * margin_rate NULL 줄 = 그 범위 설정 해제(다음 순서로 넘어감).</li>
  * <li>판매 단가 = 공급가 × (1 + 이익율/100), 1원 반올림. 과세 부가세는 그 금액의 10%.</li>
  * <li>발주서를 만들 때 품목에 margin_rate를 스냅샷(이미 만든 발주서는 이익율이 바뀌어도 그대로). 공급사 전송·내부 매입은 공급가.</li>
@@ -22,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MarginRateService {
 	public static final String ACCOUNT_TYPE = "ACCOUNT_TYPE", ACCOUNT = "ACCOUNT";
+	/** 유형 기본값을 두는 거래처 유형: 요양원 1·산업체 4·학교 5(2026-12-10 사용자 결정). 도소매 2·프랜차이즈 3은 거래처마다 정한다. */
+	public static final List<String> DEFAULT_TYPES = List.of("1", "4", "5");
 	private final JdbcTemplate jdbc;
 
 	public MarginRateService(JdbcTemplate jdbc) {
@@ -36,18 +39,16 @@ public class MarginRateService {
 		public BigDecimal rate(Object supplierId, Object categoryCode) {
 			String supplier = supplierId == null ? "0" : String.valueOf(supplierId).trim();
 			String category = categoryCode == null ? "" : String.valueOf(categoryCode).trim();
-			String categoryKey = key(supplier, category), supplierKey = key(supplier, ""), allKey = key("0", "");
-			List<Map.Entry<Map<String, BigDecimal>, String>> order = List.of(Map.entry(account, categoryKey), Map.entry(type, categoryKey),
-					Map.entry(account, supplierKey), Map.entry(account, allKey), Map.entry(type, supplierKey), Map.entry(type, allKey));
-			for (var step : order) {
-				BigDecimal v = step.getKey().get(step.getValue());
+			for (String k : List.of(key(supplier, category), key(supplier, ""), key("0", ""))) {
+				BigDecimal v = account.get(k);
 				if (v != null) return v;
 			}
-			return BigDecimal.ZERO;
+			BigDecimal v = DEFAULT_TYPES.contains(accountType) ? type.get(key("0", "")) : null;
+			return v == null ? BigDecimal.ZERO : v;
 		}
 
 		public boolean empty() {
-			return account.values().stream().allMatch(Objects::isNull) && type.values().stream().allMatch(Objects::isNull);
+			return account.values().stream().allMatch(Objects::isNull) && (!DEFAULT_TYPES.contains(accountType) || type.get(key("0", "")) == null);
 		}
 	}
 
@@ -396,7 +397,9 @@ public class MarginRateService {
 			String scope = text(item.get("scope_type"));
 			String accountType = text(item.get("account_type")), accountId = text(item.get("account_id"));
 			if (ACCOUNT_TYPE.equals(scope)) {
-				if (!List.of("1", "2", "3", "4", "5").contains(accountType)) throw new IllegalArgumentException("거래처 유형을 확인해 주세요.");
+				if (!DEFAULT_TYPES.contains(accountType)) throw new IllegalArgumentException("유형 기본값은 요양원·산업체·학교만 정합니다. 도소매·프랜차이즈는 거래처를 골라 넣어 주세요.");
+				if (!text(item.get("category_code")).isEmpty() || !List.of("", "0").contains(text(item.get("supplier_id"))))
+					throw new IllegalArgumentException("유형 기본값은 전체 한 값만 정합니다. 대분류는 거래처를 골라 넣어 주세요.");
 				accountId = "";
 			} else if (ACCOUNT.equals(scope)) {
 				if (accountId.isEmpty()) throw new IllegalArgumentException("거래처를 선택해 주세요.");

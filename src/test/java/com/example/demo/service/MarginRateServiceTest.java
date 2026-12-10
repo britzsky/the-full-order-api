@@ -15,20 +15,21 @@ class MarginRateServiceTest {
 
 	@Test
 	void lookupOrderAccountCategoryThenAccountThenTypeCategoryThenType() {
-		var r = new MarginRateService.Rates("A1", "2", rates("7|01", 30, "0|", 22), rates("7|01", 40, "7|", 35, "0|", 20));
+		var r = new MarginRateService.Rates("A1", "4", rates("7|01", 30, "0|", 22), rates("0|", 20));
 		assertEquals(0, r.rate(7, "01").compareTo(new BigDecimal("30")), "거래처+대분류 우선");
 		assertEquals(0, r.rate(7, "02").compareTo(new BigDecimal("22")), "거래처 전체가 유형보다 우선");
-		// 2026-12-10: 유형(도소매)에서 대분류별로 따로 정한 값은 거래처 '전체'보다 먼저
-		var withTypeCategory = new MarginRateService.Rates("A3", "2", rates("0|", 25), rates("7|01", 20, "7|", 35, "0|", 30));
-		assertEquals(0, withTypeCategory.rate(7, "01").compareTo(new BigDecimal("20")), "유형 대분류 > 거래처 전체");
-		assertEquals(0, withTypeCategory.rate(7, "02").compareTo(new BigDecimal("25")), "대분류 따로 없으면 거래처 전체 > 유형 공급사 전체");
-		var accountSupplier = new MarginRateService.Rates("A4", "2", rates("7|", 28), rates("7|01", 20));
-		assertEquals(0, accountSupplier.rate(7, "01").compareTo(new BigDecimal("20")), "유형 대분류 > 거래처 공급사 전체");
-		assertEquals(0, accountSupplier.rate(7, "03").compareTo(new BigDecimal("28")));
-		var typeOnly = new MarginRateService.Rates("A2", "2", Map.of(), rates("7|01", 40, "7|", 35, "0|", 20));
-		assertEquals(0, typeOnly.rate(7, "01").compareTo(new BigDecimal("40")));
-		assertEquals(0, typeOnly.rate(7, "09").compareTo(new BigDecimal("35")), "공급사 전체");
-		assertEquals(0, typeOnly.rate(8, "01").compareTo(new BigDecimal("20")), "유형 전체");
+		// 2026-12-10: 거래처 '전체'를 넣으면 따로 넣지 않은 대분류는 모두 그 값, 몇 개만 따로
+		var all35 = new MarginRateService.Rates("A3", "2", rates("0|", 35, "7|01", 20), Map.of());
+		assertEquals(0, all35.rate(7, "01").compareTo(new BigDecimal("20")), "따로 넣은 대분류");
+		assertEquals(0, all35.rate(7, "02").compareTo(new BigDecimal("35")), "나머지는 거래처 전체");
+		// 요양원(1) 유형 기본값은 전체 한 값만 쓴다(유형의 대분류·공급사 줄은 무시)
+		var nursing = new MarginRateService.Rates("A2", "1", Map.of(), rates("7|01", 40, "7|", 35, "0|", 20));
+		assertEquals(0, nursing.rate(7, "01").compareTo(new BigDecimal("20")), "유형 기본값");
+		assertEquals(0, nursing.rate(8, "01").compareTo(new BigDecimal("20")));
+		// 도소매(2)·프랜차이즈(3)는 유형 기본값 없음 — 거래처에 넣지 않으면 공급가
+		var wholesale = new MarginRateService.Rates("A5", "2", Map.of(), rates("7|01", 40, "0|", 20));
+		assertEquals(0, wholesale.rate(7, "01").signum(), "도소매 유형 값은 안 씀");
+		assertTrue(wholesale.empty());
 		assertEquals(0, MarginRateService.Rates.NONE.rate(7, "01").signum(), "설정 없음 = 0%");
 	}
 

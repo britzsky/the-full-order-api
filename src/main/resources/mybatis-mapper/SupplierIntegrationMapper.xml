@@ -186,7 +186,7 @@
   </insert>
   <!-- 아워홈 동기화 빠른 경로: 이 사업장의 기존 상품·판매조건 상태를 한 번에 읽는다(변경 여부 판단용) -->
   <select id="ourhomeSiteOffers" parameterType="map" resultType="hashmap">
-    SELECT p.supplier_item_code,p.supplier_product_id,p.alt_base_qty,p.alt_base_unit,o.supplier_offer_id,o.lead_time_days,o.cutoff_time,o.provider_attributes
+    SELECT p.supplier_item_code,p.supplier_product_id,p.alt_base_qty,p.alt_base_unit,p.supplier_category_code,o.supplier_offer_id,o.lead_time_days,o.cutoff_time,o.provider_attributes
       FROM tb_supplier_site_product_offer o
       JOIN tb_supplier_ingredient_product p ON p.supplier_product_id=o.supplier_product_id
      WHERE o.supplier_site_id=#{supplier_site_id}

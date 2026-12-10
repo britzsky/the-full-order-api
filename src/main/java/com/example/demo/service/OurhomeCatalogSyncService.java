@@ -127,6 +127,8 @@ public class OurhomeCatalogSyncService {
         try {
             int lead=Integer.parseInt(text(previous.get("lead_time_days")).isEmpty()?"0":text(previous.get("lead_time_days")));
             if(lead!=(deadline==null?0:deadline.days())) return false;
+            // 대분류(이익율 분류)가 비어 있는데 원문에 있으면 다시 저장해 채운다(2026-12-10: 원문이 같아 건너뛴 상품이 대분류 없이 남음)
+            if(text(previous.get("supplier_category_code")).isEmpty() && !text(row.get("goodcdClass2")).isEmpty()) return false;
             String storedTime=text(previous.get("cutoff_time"));
             LocalTime stored=storedTime.isEmpty()?null:LocalTime.parse(storedTime);
             if(!Objects.equals(stored,deadline==null?null:deadline.time())) return false;

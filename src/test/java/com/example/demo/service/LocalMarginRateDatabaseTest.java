@@ -47,7 +47,7 @@ class LocalMarginRateDatabaseTest {
 	}
 
 	void run(JdbcTemplate jdbc) {
-		var accounts = jdbc.queryForList("SELECT account_id,account_type FROM the_full.tb_account WHERE account_type IN (1,2,4) LIMIT 1");
+		var accounts = jdbc.queryForList("SELECT account_id,account_type FROM the_full.tb_account WHERE account_type IN (1,4,5) LIMIT 1");
 		assumeHasAccount(accounts);
 		String account = String.valueOf(accounts.get(0).get("account_id"));
 		String type = String.valueOf(accounts.get(0).get("account_type"));
@@ -86,6 +86,11 @@ class LocalMarginRateDatabaseTest {
 		assertThatThrownBy(() -> svc.save(Map.of("scope_type", "ACCOUNT", "account_id", account, "category_code", "01", "margin_rate", "10")))
 				.isInstanceOf(IllegalArgumentException.class);
 		assertThatThrownBy(() -> svc.save(Map.of("scope_type", "ACCOUNT_TYPE", "account_type", "1", "margin_rate", "-1")))
+				.isInstanceOf(IllegalArgumentException.class);
+		// 2026-12-10: 도소매·프랜차이즈 유형 기본값, 유형의 대분류 값은 받지 않는다
+		assertThatThrownBy(() -> svc.save(Map.of("scope_type", "ACCOUNT_TYPE", "account_type", "2", "margin_rate", "10")))
+				.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> svc.save(Map.of("scope_type", "ACCOUNT_TYPE", "account_type", "1", "supplier_id", supplier, "category_code", "01", "margin_rate", "10")))
 				.isInstanceOf(IllegalArgumentException.class);
 
 		// 발주 품목 스냅샷과 판매 단가 SQL 조각
