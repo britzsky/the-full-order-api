@@ -13,7 +13,7 @@ import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 /**
  * 고객사 이익율(2026-12-08)을 운영 DDL로 만든 임시 스키마에서 확인한다: 설정 저장(이력·같은 값 건너뜀·해제),
- * 찾는 순서(거래처+대분류 → 거래처 → 유형), 발주 품목 스냅샷 SQL 조각, 식재료별 이익율, 본사 설정 화면 조회.
+ * 찾는 순서(거래처 대분류 → 유형 대분류 → 거래처 → 유형, 12-10), 발주 품목 스냅샷 SQL 조각, 식재료별 이익율, 본사 설정 화면 조회.
  * the_full.tb_account(로컬 ERP 거래처)는 읽기만 한다. RUN_PURCHASE_HISTORY_DB=true.
  */
 @EnabledIfEnvironmentVariable(named = "RUN_PURCHASE_HISTORY_DB", matches = "true")

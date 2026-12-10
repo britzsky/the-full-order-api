@@ -12,7 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  * <li>범위: 거래처 유형 기본값(ACCOUNT_TYPE, 요양원 1·산업체 4 일괄적용) / 거래처 개별(ACCOUNT, 유형 기본값보다 우선).</li>
  * <li>분류: supplier_id 0·category_code '' = 전체. 도소매(2)는 공급사 상품 대분류(supplier_category_code)별로 정한다.</li>
- * <li>찾는 순서: 거래처+대분류 → 거래처+공급사 전체 → 거래처 전체 → 유형+대분류 → 유형+공급사 전체 → 유형 전체 → 0%(공급가 그대로).
+ * <li>찾는 순서(2026-12-10 사용자 결정: 대분류에서 따로 정한 값은 거래처 '전체'보다 먼저): 거래처+대분류 → 유형+대분류 →
+ * 거래처+공급사 전체 → 거래처 전체 → 유형+공급사 전체 → 유형 전체 → 0%(공급가 그대로).
  * margin_rate NULL 줄 = 그 범위 설정 해제(다음 순서로 넘어감).</li>
  * <li>판매 단가 = 공급가 × (1 + 이익율/100), 1원 반올림. 과세 부가세는 그 금액의 10%.</li>
  * <li>발주서를 만들 때 품목에 margin_rate를 스냅샷(이미 만든 발주서는 이익율이 바뀌어도 그대로). 공급사 전송·내부 매입은 공급가.</li>
@@ -35,13 +36,12 @@ public class MarginRateService {
 		public BigDecimal rate(Object supplierId, Object categoryCode) {
 			String supplier = supplierId == null ? "0" : String.valueOf(supplierId).trim();
 			String category = categoryCode == null ? "" : String.valueOf(categoryCode).trim();
-			for (Map<String, BigDecimal> scope : List.of(account, type)) {
-				for (String key : List.of(key(supplier, category), key(supplier, ""), key("0", ""))) {
-					if (scope.containsKey(key)) {
-						BigDecimal v = scope.get(key);
-						if (v != null) return v;
-					}
-				}
+			String categoryKey = key(supplier, category), supplierKey = key(supplier, ""), allKey = key("0", "");
+			List<Map.Entry<Map<String, BigDecimal>, String>> order = List.of(Map.entry(account, categoryKey), Map.entry(type, categoryKey),
+					Map.entry(account, supplierKey), Map.entry(account, allKey), Map.entry(type, supplierKey), Map.entry(type, allKey));
+			for (var step : order) {
+				BigDecimal v = step.getKey().get(step.getValue());
+				if (v != null) return v;
 			}
 			return BigDecimal.ZERO;
 		}

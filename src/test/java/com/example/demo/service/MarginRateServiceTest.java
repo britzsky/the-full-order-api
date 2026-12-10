@@ -18,6 +18,13 @@ class MarginRateServiceTest {
 		var r = new MarginRateService.Rates("A1", "2", rates("7|01", 30, "0|", 22), rates("7|01", 40, "7|", 35, "0|", 20));
 		assertEquals(0, r.rate(7, "01").compareTo(new BigDecimal("30")), "거래처+대분류 우선");
 		assertEquals(0, r.rate(7, "02").compareTo(new BigDecimal("22")), "거래처 전체가 유형보다 우선");
+		// 2026-12-10: 유형(도소매)에서 대분류별로 따로 정한 값은 거래처 '전체'보다 먼저
+		var withTypeCategory = new MarginRateService.Rates("A3", "2", rates("0|", 25), rates("7|01", 20, "7|", 35, "0|", 30));
+		assertEquals(0, withTypeCategory.rate(7, "01").compareTo(new BigDecimal("20")), "유형 대분류 > 거래처 전체");
+		assertEquals(0, withTypeCategory.rate(7, "02").compareTo(new BigDecimal("25")), "대분류 따로 없으면 거래처 전체 > 유형 공급사 전체");
+		var accountSupplier = new MarginRateService.Rates("A4", "2", rates("7|", 28), rates("7|01", 20));
+		assertEquals(0, accountSupplier.rate(7, "01").compareTo(new BigDecimal("20")), "유형 대분류 > 거래처 공급사 전체");
+		assertEquals(0, accountSupplier.rate(7, "03").compareTo(new BigDecimal("28")));
 		var typeOnly = new MarginRateService.Rates("A2", "2", Map.of(), rates("7|01", 40, "7|", 35, "0|", 20));
 		assertEquals(0, typeOnly.rate(7, "01").compareTo(new BigDecimal("40")));
 		assertEquals(0, typeOnly.rate(7, "09").compareTo(new BigDecimal("35")), "공급사 전체");
