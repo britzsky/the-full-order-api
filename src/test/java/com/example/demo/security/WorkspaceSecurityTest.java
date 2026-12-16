@@ -17,9 +17,9 @@ class WorkspaceSecurityTest {
     JdbcTemplate jdbc;
     MockMvc mvc;
     @RestController static class Endpoint {
-        @GetMapping({"/v2/inventory/movements", "/v2/supplier-integration/site-mapping", "/v2/dist/shop/products", "/v2/dist/shop/orders", "/v2/workspace/instagram"})
+        @GetMapping({"/v2/inventory/movements", "/v2/supplier-integration/site-mapping", "/v2/dist/shop/products", "/v2/dist/shop/orders", "/v2/workspace/instagram", "/v2/contents", "/v2/contents/1/pdf-url"})
         Map<String,Object> read() { return Map.of("ok",true); }
-        @PostMapping("/v2/inventory/adjust")
+        @PostMapping({"/v2/inventory/adjust", "/v2/contents", "/v2/contents/upload-url"})
         Map<String,Object> write(@RequestBody Map<String,Object> body) { return body; }
     }
     @BeforeEach void setup() {
@@ -68,6 +68,18 @@ class WorkspaceSecurityTest {
         mvc.perform(post("/v2/inventory/adjust").session(session("3")).header("X-Workspace-Request","1")
             .contentType("application/json").content("{\"items\":[{\"account_id\":\"B\"}]}"))
             .andExpect(status().isForbidden());
+    }
+    /** 콘텐츠 게시판(2026-12-16): 보기·PDF 주소는 로그인한 현장도, 등록·파일 올리기는 본사만, 로그인 없으면 못 봄 */
+    @Test void contentBoardReadForAllWriteForHeadquarters() throws Exception {
+        mvc.perform(get("/v2/contents")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v2/contents").session(session("3"))).andExpect(status().isOk());
+        mvc.perform(get("/v2/contents/1/pdf-url").session(session("3"))).andExpect(status().isOk());
+        mvc.perform(post("/v2/contents/upload-url").session(session("3")).header("X-Workspace-Request","1")
+            .contentType("application/json").content("{}")).andExpect(status().isForbidden());
+        mvc.perform(post("/v2/contents").session(session("3")).header("X-Workspace-Request","1")
+            .contentType("application/json").content("{}")).andExpect(status().isForbidden());
+        mvc.perform(post("/v2/contents").session(session("2")).header("X-Workspace-Request","1")
+            .contentType("application/json").content("{}")).andExpect(status().isOk());
     }
     @Test void rejectsForeignResourceEvenWhenAccountMatches() throws Exception {
         when(jdbc.queryForList(anyString(),eq(String.class),eq("foreign-balance"))).thenReturn(List.of("B"));

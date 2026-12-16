@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.CacheControl;
@@ -31,6 +32,9 @@ import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 /**
  * 업로드 파일(메뉴·레시피 사진) 저장소. the-full-api(ERP)의 S3FileStorageService와 같은 방식(2026-11-16).
@@ -53,6 +57,7 @@ public class S3FileStorageService {
 	private final String bucket;
 	private final String keyPrefix;
 	private final Path localStorageDir;
+	private S3Presigner presigner;
 
 	public S3FileStorageService(ObjectProvider<S3Client> s3Client,
 			@Value("${aws.s3.enabled:false}") boolean s3Enabled,
@@ -68,6 +73,57 @@ public class S3FileStorageService {
 
 	public boolean isS3Enabled() {
 		return s3Enabled;
+	}
+
+	/** 운영(S3)에서만 있는 기한 있는 주소 발급기(S3Config). 로컬은 null */
+	@Autowired(required = false)
+	public void setPresigner(S3Presigner presigner) {
+		this.presigner = presigner;
+	}
+
+	/**
+	 * 아직 올리지 않은 파일의 저장 경로를 정한다('/image/폴더/UUID_파일이름'). uploadBytes와 같은 규칙.
+	 * 브라우저가 S3로 바로 올리는 큰 파일(콘텐츠 게시판 영상)에 쓴다.
+	 */
+	public String newStoredPath(String filename, String... pathSegments) {
+		String prefix = Arrays.stream(pathSegments).map(this::sanitizeSegment).filter(segment -> !segment.isEmpty())
+				.collect(Collectors.joining("/"));
+		return LEGACY_PREFIX + (prefix.isEmpty() ? "" : prefix + "/") + UUID.randomUUID() + "_" + sanitizeFilename(filename);
+	}
+
+	/** S3에 바로 올리는(PUT) 기한 있는 주소. 브라우저는 같은 Content-Type으로 보내야 한다. 운영(S3)에서만 */
+	public String presignUpload(String storedPath, String contentType, long contentLength, Duration ttl) {
+		requirePresigner();
+		PutObjectRequest put = PutObjectRequest.builder().bucket(bucket).key(physicalKey(toObjectKey(storedPath)))
+				.contentType(contentType).contentLength(contentLength).build();
+		return presigner.presignPutObject(PutObjectPresignRequest.builder().signatureDuration(ttl).putObjectRequest(put).build())
+				.url().toString();
+	}
+
+	/**
+	 * S3에서 바로 받는(GET) 기한 있는 주소. download=true면 downloadName으로 내려받기(attachment), 아니면 브라우저 안에서 재생·보기.
+	 * 영상은 서버를 거치지 않아야 구간 이동(Range)이 빠르고 서버 대역폭을 쓰지 않는다. 운영(S3)에서만
+	 */
+	public String presignDownload(String storedPath, String downloadName, boolean download, Duration ttl) {
+		requirePresigner();
+		String name = downloadName == null || downloadName.isBlank() ? "file" : downloadName.replace("\r", "").replace("\n", "");
+		GetObjectRequest get = GetObjectRequest.builder().bucket(bucket).key(physicalKey(toObjectKey(storedPath)))
+				.responseContentDisposition((download ? "attachment" : "inline") + "; filename*=UTF-8''"
+						+ URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20"))
+				.build();
+		return presigner.presignGetObject(GetObjectPresignRequest.builder().signatureDuration(ttl).getObjectRequest(get).build())
+				.url().toString();
+	}
+
+	/** 로컬(디스크) 저장 파일 위치. 운영(S3)에서는 쓰지 않는다 */
+	public Path localPath(String storedPath) {
+		if (s3Enabled) throw new IllegalStateException("S3 저장소에서는 로컬 경로가 없습니다.");
+		return resolveLocalPath(physicalKey(toObjectKey(storedPath)));
+	}
+
+	private void requirePresigner() {
+		requireConfiguredBucket();
+		if (!s3Enabled || presigner == null) throw new IllegalStateException("S3 저장소(aws.s3.enabled=true)에서만 쓸 수 있습니다.");
 	}
 
 	/**

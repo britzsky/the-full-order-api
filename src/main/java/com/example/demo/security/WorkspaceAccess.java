@@ -72,7 +72,9 @@ public class WorkspaceAccess {
             // 매입 관리(ASP, 2026-11-23): 우선 본사만(사용자 결정)
             || path.startsWith("/v2/purchase-ledger")
             // 고객사 이익율 설정(2026-12-08): 본사만. 현장은 이익율 포함가만 본다
-            || path.startsWith("/v2/margin-rates");
+            || path.startsWith("/v2/margin-rates")
+            // 콘텐츠 게시판(2026-12-16): 등록·수정·삭제·파일 올리기는 본사만, 보기·PDF 내려받기는 현장도
+            || (!read && path.startsWith("/v2/contents"));
         if(headquarters) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"본사 담당자만 사용할 수 있습니다.");
     }
     public void checkAccount(WorkspaceUser user,String account) {

@@ -5,6 +5,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.example.demo.service.ContentBoardService;
 import com.example.demo.service.S3FileStorageService;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,6 +37,13 @@ public class S3ImageController {
 		String requestPath = request.getRequestURI();
 		int imageIndex = requestPath.indexOf(S3FileStorageService.LEGACY_PREFIX);
 		if (imageIndex < 0) return ResponseEntity.notFound().build();
-		return fileStorageService.streamObject(requestPath.substring(imageIndex), download);
+		String storedPath = requestPath.substring(imageIndex);
+		// 콘텐츠 게시판 영상·PDF는 로그인한 사용자만(/v2/contents/** — 이 주소는 로그인 없이 열려 있어서 막는다)
+		try {
+			if (fileStorageService.toObjectKey(storedPath).startsWith(ContentBoardService.FOLDER + "/")) return ResponseEntity.notFound().build();
+		} catch (IllegalArgumentException e) {
+			return ResponseEntity.notFound().build();
+		}
+		return fileStorageService.streamObject(storedPath, download);
 	}
 }
