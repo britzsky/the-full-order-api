@@ -83,9 +83,16 @@ class ContentBoardServiceTest {
 		@SuppressWarnings({ "unchecked", "rawtypes" })
 		ArgumentCaptor<Map<String, Object>> row = (ArgumentCaptor) ArgumentCaptor.forClass(Map.class);
 		verify(mapper).insert(row.capture());
-		assertThat(row.getValue()).containsEntry("title", "김치찜").containsEntry("user_id", "hq_user")
+		// 2026-12-17: 게시물마다 파일 하나 — 영상 게시물에 같이 보낸 PDF는 무시
+		assertThat(row.getValue()).containsEntry("title", "김치찜").containsEntry("user_id", "hq_user").containsEntry("content_kind", "VIDEO")
 				.containsEntry("video_path", video).containsEntry("video_size", 5L).containsEntry("video_type", "video/mp4")
+				.containsEntry("pdf_path", null).containsEntry("pdf_name", null);
+
+		service.create(Map.of("content_kind", "PDF", "title", "김치찜 레시피", "video_path", video, "pdf_path", pdf, "pdf_name", "김치찜 레시피.pdf"), "hq_user");
+		verify(mapper, org.mockito.Mockito.times(2)).insert(row.capture());
+		assertThat(row.getValue()).containsEntry("content_kind", "PDF").containsEntry("video_path", null).containsEntry("video_name", null)
 				.containsEntry("pdf_path", pdf).containsEntry("pdf_name", "김치찜 레시피.pdf").containsEntry("pdf_size", 2L);
+		assertThatThrownBy(() -> service.create(Map.of("content_kind", "PDF", "title", "t", "video_path", video), "hq")).hasMessageContaining("레시피 PDF를 올려");
 	}
 
 	@Test
@@ -120,16 +127,22 @@ class ContentBoardServiceTest {
 		when(mapper.update(any())).thenReturn(1);
 
 		String newPdf = uploadLocal(service, "PDF", "new.pdf", new byte[] { 1, 2, 3 });
+		// 영상 게시물(2026-12-16 방식, PDF 같이 있음): 새 PDF는 받지 않고 그대로, 빼기만 된다
 		service.update(7L, Map.of("title", "새 제목", "video_path", "/image/content/video/old.mp4", "pdf_path", newPdf, "pdf_name", "new.pdf"), "hq2");
 		service.update(7L, Map.of("title", "새 제목", "remove_pdf", true), "hq2");
+		// PDF 게시물: PDF만 바뀌고 영상은 없다
+		when(mapper.find(8L)).thenReturn(new LinkedHashMap<>(Map.of("content_id", 8L, "content_kind", "PDF", "pdf_path", "/image/content/pdf/old.pdf",
+				"pdf_name", "old.pdf", "pdf_size", 20L)));
+		service.update(8L, Map.of("title", "레시피", "pdf_path", newPdf, "pdf_name", "new.pdf", "video_path", "/image/content/video/old.mp4"), "hq2");
 
 		@SuppressWarnings({ "unchecked", "rawtypes" })
 		ArgumentCaptor<Map<String, Object>> rows = (ArgumentCaptor) ArgumentCaptor.forClass(Map.class);
-		verify(mapper, org.mockito.Mockito.times(2)).update(rows.capture());
+		verify(mapper, org.mockito.Mockito.times(3)).update(rows.capture());
 		assertThat(rows.getAllValues().get(0)).containsEntry("video_path", "/image/content/video/old.mp4").containsEntry("video_size", 100L)
-				.containsEntry("pdf_path", newPdf).containsEntry("pdf_size", 3L).containsEntry("user_id", "hq2").containsEntry("content_id", 7L);
+				.containsEntry("pdf_path", "/image/content/pdf/old.pdf").containsEntry("pdf_size", 20L).containsEntry("user_id", "hq2").containsEntry("content_id", 7L);
 		assertThat(rows.getAllValues().get(1)).containsEntry("video_path", "/image/content/video/old.mp4").containsEntry("pdf_path", null)
 				.containsEntry("pdf_name", null);
+		assertThat(rows.getAllValues().get(2)).containsEntry("video_path", null).containsEntry("pdf_path", newPdf).containsEntry("pdf_size", 3L);
 	}
 
 	@Test
@@ -165,6 +178,43 @@ class ContentBoardServiceTest {
 		assertThat(pdf).contains("/uploads/image/content/pdf/b.pdf").contains("response-content-disposition=attachment");
 		String video = service.fileUrl(5L, ContentBoardService.Kind.VIDEO).get("url").toString();
 		assertThat(video).contains("response-content-disposition=inline").contains("X-Amz-Expires=" + Duration.ofHours(6).toSeconds());
+	}
+
+	/** 2026-12-17: 기록은 짧은 시간 안에 다시 하면 안 남기고, 본사는 사업장 없이 본사 표시 */
+	@Test
+	void eventsAreRecordedOncePerWindowWithSite() {
+		ContentBoardService service = new ContentBoardService(mapper, localStorage());
+		when(mapper.find(3L)).thenReturn(new HashMap<>(Map.of("content_id", 3L, "content_kind", "VIDEO", "video_name", "a.mp4")));
+		when(mapper.find(4L)).thenReturn(new HashMap<>(Map.of("content_id", 4L, "content_kind", "PDF", "pdf_name", "r.pdf")));
+		var site = new com.example.demo.security.WorkspaceUser("cook", "3", "ACC1");
+		var hq = new com.example.demo.security.WorkspaceUser("hq", "2", "");
+
+		when(mapper.recentEvents(eq(3L), eq("PLAY"), eq("cook"), any())).thenReturn(0);
+		assertThat(service.record(3L, "play", site)).containsEntry("recorded", true);
+		verify(mapper).insertEvent(eq(3L), eq("PLAY"), eq("cook"), eq("ACC1"), eq("N"), any());
+		when(mapper.recentEvents(eq(3L), eq("VIEW"), eq("hq"), any())).thenReturn(1);
+		assertThat(service.record(3L, "VIEW", hq)).containsEntry("recorded", false);
+		verify(mapper, never()).insertEvent(eq(3L), eq("VIEW"), any(), any(), any(), any());
+		service.record(4L, "DOWNLOAD", hq);
+		verify(mapper).insertEvent(eq(4L), eq("DOWNLOAD"), eq("hq"), eq(null), eq("Y"), any());
+		assertThatThrownBy(() -> service.record(4L, "PLAY", site)).hasMessageContaining("영상이 없는");
+		assertThatThrownBy(() -> service.record(3L, "SHARE", site)).hasMessageContaining("VIEW");
+
+		when(mapper.likeCount(3L)).thenReturn(5);
+		assertThat(service.like(3L, true, site)).containsEntry("liked", true).containsEntry("like_count", 5);
+		verify(mapper).insertLike(eq(3L), eq("cook"), eq("ACC1"), eq("N"), any());
+		service.like(3L, false, site);
+		verify(mapper).deleteLike(3L, "cook");
+	}
+
+	@Test
+	void statsRangeDefaultsAndValidation() {
+		ContentBoardService service = new ContentBoardService(mapper, localStorage());
+		Map<String, Object> all = service.stats(null, "2026-12-17", false);
+		assertThat(all).containsEntry("from", "2026-01-01").containsEntry("to", "2026-12-17");
+		verify(mapper).statsByContent(java.time.LocalDateTime.of(2026, 1, 1, 0, 0), java.time.LocalDateTime.of(2026, 12, 18, 0, 0), false);
+		assertThatThrownBy(() -> service.stats("2026-12-18", "2026-12-17", true)).hasMessageContaining("시작일");
+		assertThatThrownBy(() -> service.stats("12/01", null, true)).hasMessageContaining("2026-12-01");
 	}
 
 	@Test

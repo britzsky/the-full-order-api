@@ -17,9 +17,9 @@ class WorkspaceSecurityTest {
     JdbcTemplate jdbc;
     MockMvc mvc;
     @RestController static class Endpoint {
-        @GetMapping({"/v2/inventory/movements", "/v2/supplier-integration/site-mapping", "/v2/dist/shop/products", "/v2/dist/shop/orders", "/v2/workspace/instagram", "/v2/contents", "/v2/contents/1/pdf-url"})
+        @GetMapping({"/v2/inventory/movements", "/v2/supplier-integration/site-mapping", "/v2/dist/shop/products", "/v2/dist/shop/orders", "/v2/workspace/instagram", "/v2/contents", "/v2/contents/1/pdf-url", "/v2/contents/stats", "/v2/contents/1/stats"})
         Map<String,Object> read() { return Map.of("ok",true); }
-        @PostMapping({"/v2/inventory/adjust", "/v2/contents", "/v2/contents/upload-url"})
+        @PostMapping({"/v2/inventory/adjust", "/v2/contents", "/v2/contents/upload-url", "/v2/contents/1/events", "/v2/contents/1/like"})
         Map<String,Object> write(@RequestBody Map<String,Object> body) { return body; }
     }
     @BeforeEach void setup() {
@@ -80,6 +80,16 @@ class WorkspaceSecurityTest {
             .contentType("application/json").content("{}")).andExpect(status().isForbidden());
         mvc.perform(post("/v2/contents").session(session("2")).header("X-Workspace-Request","1")
             .contentType("application/json").content("{}")).andExpect(status().isOk());
+    }
+    /** 2026-12-17: 열람·재생 기록과 좋아요는 현장도, 통계는 본사만 */
+    @Test void contentEventsAndLikesForAllStatsForHeadquarters() throws Exception {
+        for (String path : List.of("/v2/contents/1/events", "/v2/contents/1/like"))
+            mvc.perform(post(path).session(session("3")).header("X-Workspace-Request","1")
+                .contentType("application/json").content("{}")).andExpect(status().isOk());
+        for (String path : List.of("/v2/contents/stats", "/v2/contents/1/stats")) {
+            mvc.perform(get(path).session(session("3"))).andExpect(status().isForbidden());
+            mvc.perform(get(path).session(session("2"))).andExpect(status().isOk());
+        }
     }
     @Test void rejectsForeignResourceEvenWhenAccountMatches() throws Exception {
         when(jdbc.queryForList(anyString(),eq(String.class),eq("foreign-balance"))).thenReturn(List.of("B"));

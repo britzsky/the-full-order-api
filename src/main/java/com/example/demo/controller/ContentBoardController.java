@@ -26,6 +26,7 @@ import jakarta.servlet.http.HttpServletRequest;
 /**
  * 콘텐츠 게시판(2026-12-16). 보기·영상 재생·PDF 내려받기는 로그인한 본사·현장 모두,
  * 등록·수정·삭제·파일 올리기(GET이 아닌 요청)는 본사만(WorkspaceAccess). 작성자는 로그인 세션의 user_id.
+ * 2026-12-17: 열람·재생 기록(events)·좋아요(like)는 본사·현장 모두, 통계(stats)는 본사만.
  */
 @RestController
 @RequestMapping("/v2/contents")
@@ -42,7 +43,46 @@ public class ContentBoardController {
 	 * part : 콘텐츠 게시판 method : list comment : 목록(최근 등록 먼저). 파일 경로는 주지 않음
 	 */
 	@GetMapping
-	public ResponseEntity<?> list() { return run(service::list); }
+	public ResponseEntity<?> list(HttpServletRequest request) { return run(() -> service.list(userId(request))); }
+
+	/*
+	 * part : 콘텐츠 통계 method : stats comment : 본사 통계(2026-12-17). from·to(yyyy-MM-dd, from 없으면 전체), include_hq(본사 사용자 기록 포함)
+	 * → summary(기간 합계), items(콘텐츠별 열람·재생·내려받기 횟수와 사람 수, 사업장 수, 좋아요)
+	 */
+	@GetMapping("/stats")
+	public ResponseEntity<?> stats(@RequestParam(required = false) String from, @RequestParam(required = false) String to,
+			@RequestParam(name = "include_hq", defaultValue = "false") boolean includeHq) {
+		return run(() -> service.stats(from, to, includeHq));
+	}
+
+	/*
+	 * part : 콘텐츠 통계 method : siteStats comment : 한 콘텐츠를 사업장별로(본사, 2026-12-17). 조건은 stats와 같다
+	 */
+	@GetMapping("/{contentId}/stats")
+	public ResponseEntity<?> siteStats(@PathVariable long contentId, @RequestParam(required = false) String from,
+			@RequestParam(required = false) String to, @RequestParam(name = "include_hq", defaultValue = "false") boolean includeHq) {
+		return run(() -> service.siteStats(contentId, from, to, includeHq));
+	}
+
+	/*
+	 * part : 콘텐츠 게시판 method : event comment : 열람·재생 기록(본사·현장, 2026-12-17). body: type(VIEW/PLAY). 짧은 시간에 다시 하면 안 셈
+	 */
+	@PostMapping("/{contentId}/events")
+	public ResponseEntity<?> event(@PathVariable long contentId, @RequestBody Map<String, Object> body, HttpServletRequest request) {
+		Object type = body.get("type");
+		if ("DOWNLOAD".equalsIgnoreCase(String.valueOf(type)))
+			return ResponseEntity.badRequest().body(Map.of("code", 400, "message", "내려받기는 PDF 주소를 받을 때 기록됩니다."));
+		return run(() -> service.record(contentId, String.valueOf(type), WorkspaceAccess.user(request)));
+	}
+
+	/*
+	 * part : 콘텐츠 게시판 method : like comment : 좋아요 누르기·취소(본사·현장, 2026-12-17). body: liked(true/false) → liked, like_count
+	 */
+	@PostMapping("/{contentId}/like")
+	public ResponseEntity<?> like(@PathVariable long contentId, @RequestBody Map<String, Object> body, HttpServletRequest request) {
+		boolean liked = Boolean.parseBoolean(String.valueOf(body.get("liked")));
+		return run(() -> service.like(contentId, liked, WorkspaceAccess.user(request)));
+	}
 
 	/*
 	 * part : 콘텐츠 게시판 method : get comment : 한 건(제목·내용·작성자·reg_dt·mod_dt·파일 이름/크기·has_pdf)
@@ -106,7 +146,18 @@ public class ContentBoardController {
 	 * part : 콘텐츠 게시판 method : pdfUrl comment : 레시피 PDF 내려받기 주소 { url, file_name } (본사·현장)
 	 */
 	@GetMapping("/{contentId}/pdf-url")
-	public ResponseEntity<?> pdfUrl(@PathVariable long contentId) { return run(() -> service.fileUrl(contentId, Kind.PDF)); }
+	public ResponseEntity<?> pdfUrl(@PathVariable long contentId, HttpServletRequest request) {
+		return run(() -> {
+			Map<String, Object> url = service.fileUrl(contentId, Kind.PDF);
+			// 내려받기 횟수(2026-12-17). 기록이 안 돼도 내려받기는 그대로
+			try {
+				service.record(contentId, "DOWNLOAD", WorkspaceAccess.user(request));
+			} catch (RuntimeException e) {
+				org.slf4j.LoggerFactory.getLogger(ContentBoardController.class).warn("콘텐츠 {} 내려받기 기록 실패: {}", contentId, e.toString());
+			}
+			return url;
+		});
+	}
 
 	/*
 	 * part : 콘텐츠 게시판 method : file comment : 로컬 저장 파일 흘려보내기(Range 지원 — 영상 구간 이동). 운영은 S3 주소로 넘긴다

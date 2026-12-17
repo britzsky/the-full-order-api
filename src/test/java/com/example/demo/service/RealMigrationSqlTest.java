@@ -183,6 +183,12 @@ class RealMigrationSqlTest {
 	/** 반영 SQL이 만드는 것을 거꾸로 지워 '반영 전' 상태를 만든다(MODIFY는 되돌리지 않음). */
 	static List<String> rollback() throws Exception {
 		List<String> tables = new ArrayList<>(), alters = new ArrayList<>();
+		TreeSet<String> created = new TreeSet<>();
+		for (Path f : migrations()) {
+			Matcher c = CREATE.matcher(read(f));
+			while (c.find())
+				created.add(c.group(1));
+		}
 		for (Path f : migrations()) {
 			String sql = read(f);
 			Matcher c = CREATE.matcher(sql);
@@ -190,6 +196,9 @@ class RealMigrationSqlTest {
 				tables.add("DROP TABLE IF EXISTS " + c.group(1));
 			Matcher a = ALTER.matcher(sql);
 			while (a.find()) {
+				// 반영 SQL이 만드는 표에 나중 반영 SQL이 칸을 더하면(2026-12-17 tb_content_board) 표째 지우므로 되돌릴 것이 없다
+				if (created.contains(a.group(1)))
+					continue;
 				List<String> parts = new ArrayList<>();
 				Matcher col = ADD_COLUMN.matcher(a.group(2));
 				while (col.find())

@@ -74,7 +74,9 @@ public class WorkspaceAccess {
             // 고객사 이익율 설정(2026-12-08): 본사만. 현장은 이익율 포함가만 본다
             || path.startsWith("/v2/margin-rates")
             // 콘텐츠 게시판(2026-12-16): 등록·수정·삭제·파일 올리기는 본사만, 보기·PDF 내려받기는 현장도
-            || (!read && path.startsWith("/v2/contents"));
+            // 2026-12-17: 열람·재생 기록과 좋아요는 현장도, 통계는 본사만
+            || (!read && path.startsWith("/v2/contents") && !path.matches("/v2/contents/\\d+/(events|like)"))
+            || path.equals("/v2/contents/stats") || path.matches("/v2/contents/\\d+/stats");
         if(headquarters) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"본사 담당자만 사용할 수 있습니다.");
     }
     public void checkAccount(WorkspaceUser user,String account) {
