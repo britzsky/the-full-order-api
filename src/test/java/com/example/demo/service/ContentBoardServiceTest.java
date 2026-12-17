@@ -153,6 +153,7 @@ class ContentBoardServiceTest {
 		assertThat(service.fileUrl(3L, ContentBoardService.Kind.VIDEO)).containsEntry("url", "/v2/contents/3/file/video");
 		assertThatThrownBy(() -> service.fileUrl(3L, ContentBoardService.Kind.PDF)).isInstanceOf(ResponseStatusException.class)
 				.hasMessageContaining("PDF가 없습니다");
+		assertThatThrownBy(() -> service.pdfViewUrl(3L)).isInstanceOf(ResponseStatusException.class);
 		assertThat(service.get(3L)).doesNotContainKeys("video_path", "pdf_path");
 		when(mapper.find(anyLong())).thenReturn(null);
 		assertThatThrownBy(() -> service.get(99L)).isInstanceOf(ResponseStatusException.class);
@@ -176,6 +177,8 @@ class ContentBoardServiceTest {
 				"pdf_path", "/image/content/pdf/b.pdf", "pdf_name", "김치찜 레시피.pdf"));
 		String pdf = service.fileUrl(5L, ContentBoardService.Kind.PDF).get("url").toString();
 		assertThat(pdf).contains("/uploads/image/content/pdf/b.pdf").contains("response-content-disposition=attachment");
+		// 화면 보기(2026-12-17)는 inline — 내려받기가 아니다
+		assertThat(service.pdfViewUrl(5L).get("url").toString()).contains("/uploads/image/content/pdf/b.pdf").contains("response-content-disposition=inline");
 		String video = service.fileUrl(5L, ContentBoardService.Kind.VIDEO).get("url").toString();
 		assertThat(video).contains("response-content-disposition=inline").contains("X-Amz-Expires=" + Duration.ofHours(6).toSeconds());
 	}

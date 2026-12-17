@@ -192,6 +192,19 @@ public class ContentBoardService {
 		return Map.of("url", url, "file_name", name);
 	}
 
+	/**
+	 * PDF 보기 주소(2026-12-17 사용자 요청: 레시피를 화면에서 장마다 넘겨 본다). 내려받기와 달리 inline이고 다운로드 횟수에 넣지 않는다.
+	 * 운영은 S3 기한 있는 주소 — 화면 스크립트(pdf.js)가 읽으므로 버킷 CORS에 GET이 있어야 한다(docs/CONTENT_BOARD_SETUP.md).
+	 */
+	public Map<String, Object> pdfViewUrl(long contentId) {
+		Map<String, Object> row = find(contentId);
+		String path = text(row.get("pdf_path"));
+		if (path.isBlank()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, missing(Kind.PDF));
+		String name = text(row.get("pdf_name"));
+		String url = storage.isS3Enabled() ? storage.presignDownload(path, name, false, PDF_TTL) : "/v2/contents/" + contentId + "/file/pdf";
+		return Map.of("url", url, "file_name", name);
+	}
+
 	/** 로컬(디스크) 저장일 때 서버가 흘려보낼 파일 */
 	public LocalFile localFile(long contentId, Kind kind) {
 		Map<String, Object> row = find(contentId);

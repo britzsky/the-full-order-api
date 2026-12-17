@@ -160,6 +160,12 @@ public class ContentBoardController {
 	}
 
 	/*
+	 * part : 콘텐츠 게시판 method : pdfViewUrl comment : 레시피 PDF 화면 보기 주소 { url, file_name } (본사·현장, 2026-12-17). 다운로드 횟수에 안 넣음
+	 */
+	@GetMapping("/{contentId}/pdf-view-url")
+	public ResponseEntity<?> pdfViewUrl(@PathVariable long contentId) { return run(() -> service.pdfViewUrl(contentId)); }
+
+	/*
 	 * part : 콘텐츠 게시판 method : file comment : 로컬 저장 파일 흘려보내기(Range 지원 — 영상 구간 이동). 운영은 S3 주소로 넘긴다
 	 */
 	@GetMapping("/{contentId}/file/{kind}")
