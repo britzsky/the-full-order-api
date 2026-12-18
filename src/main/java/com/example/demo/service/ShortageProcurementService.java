@@ -451,6 +451,18 @@ public class ShortageProcurementService {
 		return Map.of("criteria", result.get("criteria"), "items", rows, "item_amount", total, "with_margin_item_amount", saleTotal);
 	}
 
+	/**
+	 * 발주 근거 끼니(2026-12-18 사용자 결정: 어떤 식단을 기준으로 발주했는지 남긴다). 저장된 식단(PLAN) 기준 발주만 끼니가 있다.
+	 * 결과: 식재료 ID → 그 식재료가 필요한 끼니·메뉴 줄(meal_service_id, table_id, meal_date, meal_slot, planned_servings, menu_id, required_base_qty, base_unit)
+	 */
+	public Map<String, List<Map<String, Object>>> planBasis(Map<String, Object> input) {
+		if (!"PLAN".equals(text(input.get("source")))) return Map.of();
+		Map<String, List<Map<String, Object>>> byIngredient = new LinkedHashMap<>();
+		for (var row : mapper.demandBasis(criteria(input)))
+			byIngredient.computeIfAbsent(text(row.get("ingredient_id")), k -> new ArrayList<>()).add(row);
+		return byIngredient;
+	}
+
 	public void validateSubmission(Map<String, Object> criteria, List<Map<String, Object>> rows) {
 		var payload = json.createObjectNode();
 		payload.set("criteria", json.valueToTree(criteria));

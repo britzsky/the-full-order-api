@@ -13,7 +13,7 @@
  <update id="updateService" parameterType="map">UPDATE tb_account_meal_service <set><if test="food_type!=null">food_type=#{food_type},</if><if test="meal_plan_type!=null">meal_plan_type=#{meal_plan_type},</if><if test="template_id!=null">template_id=#{template_id},</if><if test="planned_servings!=null">planned_servings=#{planned_servings},</if><if test="actual_servings!=null">actual_servings=#{actual_servings},</if><if test="special_yn!=null">special_yn=CASE WHEN #{special_yn}='Y' THEN 'Y' ELSE 'N' END,special_note=NULLIF(#{special_note},''),</if><if test="status!=null">status=#{status},</if>user_id=#{user_id},mod_at=NOW()</set>WHERE meal_service_id=#{meal_service_id}</update>
  <delete id="deleteService" parameterType="map">DELETE FROM tb_account_meal_service WHERE meal_service_id=#{meal_service_id}</delete>
  <!-- 식단표 상세(화면이 쓰는 조회). 열량은 현재 거래처 메뉴의 1인분 kcal. date_from·date_to를 주면 그 기간(취소 제외, 홈 '이번 주 식단표') -->
- <select id="details" parameterType="map" resultType="hashmap">SELECT d.*,s.meal_date,s.weekday,s.meal_slot,s.meal_slot_code,sm.meal_slot_name,sm.slot_kind,sm.display_order slot_display_order,s.food_type AS service_food_type,s.meal_plan_type,s.template_id,s.planned_servings,s.meal_budget_per_person,s.budget_source,s.budget_source_amount,s.budget_divisor,s.special_yn service_special_yn,s.special_note,t.account_name,t.table_name,m.calories_per_serving FROM tb_account_table_meals_detail d JOIN tb_account_meal_service s ON s.meal_service_id=d.meal_service_id JOIN tb_account_table_meals t ON t.table_id=d.table_id LEFT JOIN tb_account_menu_master m ON m.account_id=d.account_id AND m.menu_id=d.menu_id LEFT JOIN tb_meal_slot_master sm ON sm.meal_slot_code=s.meal_slot_code WHERE 1=1<if test="meal_detail_id!=null and meal_detail_id!=''"> AND d.meal_detail_id=#{meal_detail_id}</if><if test="meal_service_id!=null and meal_service_id!=''"> AND d.meal_service_id=#{meal_service_id}</if><if test="table_id!=null and table_id!=''"> AND d.table_id=#{table_id}</if><if test="account_id!=null and account_id!=''"> AND d.account_id=#{account_id}</if><if test="date_from!=null and date_from!=''"> AND s.meal_date&gt;=#{date_from} AND s.status&lt;&gt;'CANCELED' AND t.status&lt;&gt;'CANCELED'</if><if test="date_to!=null and date_to!=''"> AND s.meal_date&lt;=#{date_to}</if> ORDER BY s.meal_date,COALESCE(sm.display_order,s.meal_slot_code),s.meal_slot_code,d.sort_order</select>
+ <select id="details" parameterType="map" resultType="hashmap">SELECT d.*,s.meal_date,s.weekday,s.meal_slot,s.meal_slot_code,s.status service_status,sm.meal_slot_name,sm.slot_kind,sm.display_order slot_display_order,s.food_type AS service_food_type,s.meal_plan_type,s.template_id,s.planned_servings,s.meal_budget_per_person,s.budget_source,s.budget_source_amount,s.budget_divisor,s.special_yn service_special_yn,s.special_note,t.account_name,t.table_name,m.calories_per_serving FROM tb_account_table_meals_detail d JOIN tb_account_meal_service s ON s.meal_service_id=d.meal_service_id JOIN tb_account_table_meals t ON t.table_id=d.table_id LEFT JOIN tb_account_menu_master m ON m.account_id=d.account_id AND m.menu_id=d.menu_id LEFT JOIN tb_meal_slot_master sm ON sm.meal_slot_code=s.meal_slot_code WHERE 1=1<if test="meal_detail_id!=null and meal_detail_id!=''"> AND d.meal_detail_id=#{meal_detail_id}</if><if test="meal_service_id!=null and meal_service_id!=''"> AND d.meal_service_id=#{meal_service_id}</if><if test="table_id!=null and table_id!=''"> AND d.table_id=#{table_id}</if><if test="account_id!=null and account_id!=''"> AND d.account_id=#{account_id}</if><if test="date_from!=null and date_from!=''"> AND s.meal_date&gt;=#{date_from} AND s.status&lt;&gt;'CANCELED' AND t.status&lt;&gt;'CANCELED'</if><if test="date_to!=null and date_to!=''"> AND s.meal_date&lt;=#{date_to}</if> ORDER BY s.meal_date,COALESCE(sm.display_order,s.meal_slot_code),s.meal_slot_code,d.sort_order</select>
  <!-- 식단에 넣을 메뉴가 이 거래처 메뉴에 이미 있는지(없으면 본사 메뉴를 거래처 메뉴로 복사) -->
  <select id="accountMenuExists" parameterType="map" resultType="int">SELECT COUNT(*) FROM tb_account_menu_master WHERE account_id=#{account_id} AND menu_id=#{menu_id} AND del_yn='N'</select>
  <!-- 메뉴의 식단유형은 해당 날짜·식사의 식단유형과 일치해야 한다. -->
@@ -82,5 +82,58 @@
    WHERE s.table_id=#{table_id} AND s.status&lt;&gt;'CANCELED'
    <if test="account_id!=null and account_id!=''"> AND s.account_id=#{account_id}</if>
    ORDER BY s.meal_date,COALESCE(sm.display_order,s.meal_slot_code),s.meal_service_id
+ </select>
+
+ <!-- 끼니 취소(2026-12-18). 사용자가 취소한 끼니는 cancel_key=자기 ID로 그 날·끼니 자리를 비운다(같은 자리에 식단을 다시 저장할 수 있게) -->
+ <select id="lockServiceRow" resultType="hashmap">
+  SELECT s.meal_service_id,s.table_id,s.account_id,DATE_FORMAT(s.meal_date,'%Y-%m-%d') meal_date,s.meal_slot,s.meal_slot_code,s.status,s.cancel_key,s.cancel_reason
+    FROM tb_account_meal_service s WHERE s.meal_service_id=#{meal_service_id}
+   <if test="account_id!=null and account_id!=''"> AND s.account_id=#{account_id}</if> FOR UPDATE
+ </select>
+ <update id="markCanceled">
+  UPDATE tb_account_meal_service SET cancel_key=#{cancel_key},cancel_reason=#{cancel_reason},canceled_at=NOW(),canceled_by=#{user_id},user_id=#{user_id},mod_at=NOW()
+   WHERE meal_service_id=#{meal_service_id}
+ </update>
+ <!-- 되살리기(2026-12-18): 그 날·끼니 자리를 지금 차지한 줄(cancel_key 빈 값) -->
+ <select id="lockSlotOccupant" resultType="hashmap">
+  SELECT s.meal_service_id,s.status,s.cancel_key FROM tb_account_meal_service s
+   WHERE s.table_id=#{table_id} AND s.meal_date=#{meal_date} AND s.meal_slot=#{meal_slot} AND s.cancel_key='' AND s.meal_service_id&lt;&gt;#{meal_service_id} FOR UPDATE
+ </select>
+ <!-- 식단 저장 때 빠진 끼니(취소, 사유 없음)는 자리만 비운다 -->
+ <update id="parkRow">UPDATE tb_account_meal_service SET cancel_key=#{cancel_key},mod_at=NOW() WHERE meal_service_id=#{meal_service_id}</update>
+ <update id="clearCanceled">
+  UPDATE tb_account_meal_service SET cancel_key='',cancel_reason=NULL,canceled_at=NULL,canceled_by=NULL,user_id=#{user_id},mod_at=NOW() WHERE meal_service_id=#{meal_service_id}
+ </update>
+ <insert id="insertServiceEvent">
+  INSERT INTO tb_account_meal_service_event(meal_service_id,account_id,event_type,meal_slot,from_table_id,from_meal_date,to_table_id,to_meal_date,pair_meal_service_id,reason,user_id)
+  VALUES(#{meal_service_id},#{account_id},#{event_type},#{meal_slot},#{from_table_id},#{from_meal_date},#{to_table_id},#{to_meal_date},#{pair_meal_service_id},#{reason},#{user_id})
+ </insert>
+ <!-- 사용자가 취소한 끼니(사유 있음) — 메뉴 이름·발주 근거 수와 함께 -->
+ <select id="canceledServices" resultType="hashmap">
+  SELECT s.meal_service_id,s.table_id,DATE_FORMAT(s.meal_date,'%Y-%m-%d') meal_date,s.weekday,s.meal_slot,s.meal_slot_code,
+         COALESCE(sm.meal_slot_name,s.meal_slot) meal_slot_name,s.planned_servings,s.cancel_reason,DATE_FORMAT(s.canceled_at,'%Y-%m-%d %H:%i') canceled_at,s.canceled_by,
+         (SELECT GROUP_CONCAT(d.menu_name ORDER BY d.sort_order SEPARATOR ', ') FROM tb_account_table_meals_detail d WHERE d.meal_service_id=s.meal_service_id) menu_names,
+         (SELECT COUNT(DISTINCT CONCAT(b.purchase_order_id,'|',b.client_ord_item)) FROM tb_account_purchase_order_meal_basis b
+            JOIN tb_account_purchase_order_item i ON i.purchase_order_id=b.purchase_order_id AND i.client_ord_item=b.client_ord_item
+           WHERE b.meal_service_id=s.meal_service_id AND i.item_status NOT IN ('CANCELED','FAILED')) ordered_item_count
+    FROM tb_account_meal_service s
+    LEFT JOIN tb_meal_slot_master sm ON sm.meal_slot_code=s.meal_slot_code
+   WHERE s.account_id=#{account_id} AND s.table_id=#{table_id} AND s.status='CANCELED' AND s.cancel_reason IS NOT NULL
+   ORDER BY s.meal_date,COALESCE(sm.display_order,s.meal_slot_code),s.meal_service_id
+ </select>
+ <!-- 이 끼니를 근거로 한 발주 품목(취소·실패 제외) — 취소·옮길 때 '이 식단 기준으로 발주된 재료' -->
+ <select id="serviceOrderBasis" resultType="hashmap">
+  SELECT b.purchase_order_id,b.client_ord_item,DATE_FORMAT(po.requested_delivery_date,'%Y-%m-%d') delivery_date,po.status order_status,i.item_status,
+         i.product_name_snapshot product_name,i.order_qty,i.order_unit,i.received_order_qty,
+         COALESCE(ai.ingredient_name_std,ai.ingredient_name_raw,b.ingredient_id) ingredient_name,SUM(b.required_base_qty) required_base_qty,b.base_unit
+    FROM tb_account_purchase_order_meal_basis b
+    JOIN tb_account_purchase_order_item i ON i.purchase_order_id=b.purchase_order_id AND i.client_ord_item=b.client_ord_item
+    JOIN tb_account_purchase_order po ON po.purchase_order_id=b.purchase_order_id
+    LEFT JOIN tb_account_ingredient_master ai ON ai.account_id=b.account_id AND ai.ingredient_id=b.ingredient_id
+   WHERE b.meal_service_id=#{meal_service_id}
+   <if test="account_id!=null and account_id!=''"> AND b.account_id=#{account_id}</if>
+     AND i.item_status NOT IN ('CANCELED','FAILED') AND po.status NOT IN ('CANCELED','FAILED')
+   GROUP BY b.purchase_order_id,b.client_ord_item,po.requested_delivery_date,po.status,i.item_status,i.product_name_snapshot,i.order_qty,i.order_unit,i.received_order_qty,ai.ingredient_name_std,ai.ingredient_name_raw,b.ingredient_id,b.base_unit
+   ORDER BY po.requested_delivery_date,b.purchase_order_id,b.client_ord_item
  </select>
 </mapper>

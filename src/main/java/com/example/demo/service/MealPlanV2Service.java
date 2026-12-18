@@ -57,18 +57,28 @@ public class MealPlanV2Service {
 	public Map<String, Object> saveCompletePlan(Map<String, Object> b) {
 		if (!(b.get("meals") instanceof List<?> meals) || meals.isEmpty())
 			throw new IllegalArgumentException("저장할 식단 메뉴가 없습니다.");
-		BigDecimal servings = decimal(b.get("planned_servings"));
-		if (servings.signum() <= 0 || servings.stripTrailingZeros().scale() > 0)
-			throw new IllegalArgumentException("예정 식수를 양의 정수로 입력해주세요.");
+		// 식수는 끼니마다(meals[].planned_servings, 2026-12-18 사용자 결정). 끼니에 없으면 주 기본값(planned_servings).
+		List<BigDecimal> mealServings = new java.util.ArrayList<>();
+		for (Object value : meals) {
+			Object own = value instanceof Map<?, ?> meal ? meal.get("planned_servings") : null;
+			BigDecimal servings = decimal(own == null || own.toString().isBlank() ? b.get("planned_servings") : own);
+			if (servings.signum() <= 0 || servings.stripTrailingZeros().scale() > 0) {
+				String where = value instanceof Map<?, ?> meal ? meal.get("meal_date") + " / " + meal.get("meal_slot") + ": " : "";
+				throw new IllegalArgumentException(where + "예정 식수를 양의 정수로 입력해주세요.");
+			}
+			mealServings.add(servings);
+		}
 		createPlan(b);
 		for (var existing : mapper.services(b)) usage.cancel(existing);
+		int mealIndex = 0;
 		for (Object value : meals) {
 			if (!(value instanceof Map<?, ?> meal))
 				throw new IllegalArgumentException("식단 형식을 확인해주세요.");
 			Map<String, Object> service = new java.util.HashMap<>();
 			meal.forEach((k, v) -> service.put(k.toString(), v));
-			for (String key : List.of("table_id", "account_id", "user_id", "planned_servings"))
+			for (String key : List.of("table_id", "account_id", "user_id"))
 				service.put(key, b.get(key));
+			service.put("planned_servings", mealServings.get(mealIndex++));
 			service.put("status", "DRAFT");
 			markSpecialMeal(service, meal.get("menus"));
 			try {

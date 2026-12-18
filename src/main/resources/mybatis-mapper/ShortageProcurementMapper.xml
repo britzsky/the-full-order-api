@@ -61,6 +61,18 @@
    <!-- all_tables=Y(발주하기의 납품일 기준 기간): 기간이 이번 주·다음 주 식단표에 걸쳐도 날짜로만 센다(한 주 식단표는 하나, 재고는 같이 씀). 없으면 고른 식단표만 -->
    <if test='table_id!=null and table_id!="" and (all_tables==null or all_tables!="Y")'>AND ms.table_id=#{table_id}</if>
  </select>
+ <!-- 발주 근거(2026-12-18): demand와 같은 끼니를 끼니·메뉴·식재료 단위로. 발주 때 tb_account_purchase_order_meal_basis에 남긴다 -->
+ <select id="demandBasis" resultType="map">
+  SELECT ms.meal_service_id,ms.table_id,ms.meal_date,ms.meal_slot,ms.planned_servings,r.menu_id,r.ingredient_id,
+         r.total_required_qty required_base_qty,r.base_unit
+    FROM tb_account_meal_ingredient_requirement r
+    JOIN tb_account_meal_service ms ON ms.meal_service_id=r.meal_service_id
+    JOIN tb_account_table_meals t ON t.table_id=ms.table_id AND t.account_id=ms.account_id
+   WHERE ms.account_id=#{account_id} AND ms.status NOT IN ('CANCELED','COMPLETED') AND t.status&lt;&gt;'CANCELED'
+     AND ms.meal_date BETWEEN #{date_from} AND #{date_to}
+   <if test='table_id!=null and table_id!="" and (all_tables==null or all_tables!="Y")'>AND ms.table_id=#{table_id}</if>
+   ORDER BY ms.meal_date,ms.meal_service_id,r.menu_id,r.ingredient_id
+ </select>
  <!-- 식재료별 사용 가능 재고(격리·반품·유통기한 지난 LOT 제외) -->
  <select id="stock" resultType="map">
   SELECT <include refid="ingredientColumns"/>,

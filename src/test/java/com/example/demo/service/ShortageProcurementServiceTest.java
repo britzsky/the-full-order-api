@@ -259,4 +259,16 @@ class ShortageProcurementServiceTest {
         when(mapper.upcomingUsage(anyMap())).thenReturn(List.of());
         assertThat(result().path("ingredients").get(0).path("shortage_qty").decimalValue()).isEqualByComparingTo("220");
     }
+    /** 2026-12-18 발주 근거: 저장된 식단(PLAN)만, 같은 기간 조건으로 끼니 줄을 식재료별로 묶는다 */
+    @Test void planBasisGroupsMealLinesByIngredientForSavedPlansOnly() {
+        when(mapper.demandBasis(anyMap())).thenReturn(List.of(
+            Map.of("ingredient_id","RICE","meal_service_id",1L),Map.of("ingredient_id","ONION","meal_service_id",1L),Map.of("ingredient_id","RICE","meal_service_id",2L)));
+        var basis=service.planBasis(criteria);
+        assertThat(basis.get("RICE")).extracting(m->m.get("meal_service_id")).containsExactly(1L,2L);
+        assertThat(basis.get("ONION")).hasSize(1);
+        verify(mapper).demandBasis(argThat(p->p.get("date_from").equals(criteria.get("date_from"))&&"ACCOUNT".equals(p.get("account_id"))));
+        criteria.put("source","INVENTORY");
+        assertThat(service.planBasis(criteria)).isEmpty();
+        verify(mapper,times(1)).demandBasis(anyMap());
+    }
 }

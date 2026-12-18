@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import com.example.demo.service.MealCancelService;
 import com.example.demo.service.MealPlanV2Service;
 import com.example.demo.service.MealUsageService;
 
@@ -12,10 +13,12 @@ import com.example.demo.service.MealUsageService;
 public class MealPlanV2Controller {
 	private final MealPlanV2Service s;
 	private final MealUsageService usage;
+	private final MealCancelService cancels;
 
-	public MealPlanV2Controller(MealPlanV2Service s, MealUsageService usage) {
+	public MealPlanV2Controller(MealPlanV2Service s, MealUsageService usage, MealCancelService cancels) {
 		this.s = s;
 		this.usage = usage;
+		this.cancels = cancels;
 	}
 
 	/*
@@ -130,6 +133,38 @@ public class MealPlanV2Controller {
 	@DeleteMapping("/services")
 	public ResponseEntity<?> deleteService(@RequestBody Map<String, Object> b) {
 		return run(() -> s.deleteService(b));
+	}
+
+	/*
+	 * part : 식단관리 method : cancelService comment : 끼니(조·중·석식 등) 취소(사유 필수, 2026-12-18). 지우지 않고 취소 이력에 남김. body: meal_service_id, reason
+	 */
+	@PostMapping("/services/cancel")
+	public ResponseEntity<?> cancelService(@RequestBody Map<String, Object> b) {
+		return run(() -> cancels.cancel(b));
+	}
+
+	/*
+	 * part : 식단관리 method : restoreService comment : 잘못 취소한 끼니를 같은 날·끼니 자리로 되살림(2026-12-18). 그 자리에 다른 식단이 있으면 막음. body: meal_service_id, account_id, user_id
+	 */
+	@PostMapping("/services/restore")
+	public ResponseEntity<?> restoreService(@RequestBody Map<String, Object> b) {
+		return run(() -> cancels.restore(b));
+	}
+
+	/*
+	 * part : 식단관리 method : canceledServices comment : 식단표에서 취소한 끼니(사유·메뉴·발주 근거 수). param: account_id, table_id
+	 */
+	@GetMapping("/services/canceled")
+	public ResponseEntity<?> canceledServices(@RequestParam Map<String, Object> p) {
+		return run(() -> cancels.canceled(p));
+	}
+
+	/*
+	 * part : 식단관리 method : serviceOrderBasis comment : 이 끼니를 근거로 발주한 품목. param: account_id, meal_service_id
+	 */
+	@GetMapping("/services/order-basis")
+	public ResponseEntity<?> serviceOrderBasis(@RequestParam Map<String, Object> p) {
+		return run(() -> cancels.orderBasis(p));
 	}
 
 	/*

@@ -21,6 +21,9 @@ public interface OrderWorkflowMapper {
 
 	int insertItem(Map<String, Object> params);
 
+	/** 발주 품목의 근거 끼니(2026-12-18) */
+	int insertMealBasis(Map<String, Object> params);
+
 	int updateOrder(Map<String, Object> params);
 
 	int updateItem(Map<String, Object> params);

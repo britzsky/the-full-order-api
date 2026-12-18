@@ -37,8 +37,11 @@
     <if test="date_from != null and date_from != ''">AND po.created_at&gt;=#{date_from}</if>
     <if test="date_to != null and date_to != ''">AND po.created_at&lt;DATE_ADD(#{date_to},INTERVAL 1 DAY)</if>
     <if test="status != null and status != ''">AND po.status=#{status}</if>
-    <!-- 납품일로 거르기(예전 검수서 인쇄용, 2026-12-07 화면에서는 안 씀) -->
+    <!-- 납품일로 거르기(검수서 인쇄용, 2026-12-18 다시 씀) -->
     <if test="delivery_date != null and delivery_date != ''">AND po.requested_delivery_date=#{delivery_date}</if>
+    <!-- 주문내역관리(2026-12-18): 납품일 기간 -->
+    <if test="delivery_from != null and delivery_from != ''">AND po.requested_delivery_date&gt;=#{delivery_from}</if>
+    <if test="delivery_to != null and delivery_to != ''">AND po.requested_delivery_date&lt;=#{delivery_to}</if>
     <if test="supplier_id != null and supplier_id != ''">AND po.supplier_id=#{supplier_id}</if>
     ORDER BY po.created_at DESC,po.purchase_order_id DESC LIMIT #{limit} OFFSET #{offset}
   </select>
@@ -81,6 +84,12 @@
       #{base_qty},#{base_unit},#{purchase_price},#{line_amount},'SENDING',
       NULLIF(#{source_ingredient_id},''),#{product_name_snapshot},#{product_snapshot},#{delivery_type_code},NULLIF(TRIM(#{delivery_type}),''),
       COALESCE(#{margin_rate},0))
+  </insert>
+  <!-- 발주 근거 끼니(2026-12-18): 발주 당시 날짜·끼니·식수·필요량 스냅샷 -->
+  <insert id="insertMealBasis">
+    INSERT INTO tb_account_purchase_order_meal_basis
+    (purchase_order_id,client_ord_item,account_id,meal_service_id,table_id,meal_date,meal_slot,planned_servings,menu_id,ingredient_id,required_base_qty,base_unit)
+    VALUES(#{purchase_order_id},#{client_ord_item},#{account_id},#{meal_service_id},#{table_id},#{meal_date},#{meal_slot},#{planned_servings},#{menu_id},#{ingredient_id},#{required_base_qty},#{base_unit})
   </insert>
   <update id="updateOrder">
     UPDATE tb_account_purchase_order SET status=#{status},supplier_result_code=#{supplier_result_code},

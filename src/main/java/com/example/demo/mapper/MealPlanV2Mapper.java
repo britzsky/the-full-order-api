@@ -55,4 +55,21 @@ public interface MealPlanV2Mapper {
 
 	// 주간 식단가 정산: 식사별 식단가·원가·단가 미등록 수·특식
 	List<Map<String, Object>> budgetRows(Map<String, Object> p);
+
+	// 끼니 취소·취소 이력(2026-12-18)
+	Map<String, Object> lockServiceRow(Map<String, Object> p);
+
+	int markCanceled(Map<String, Object> p);
+
+	Map<String, Object> lockSlotOccupant(Map<String, Object> p);
+
+	int parkRow(Map<String, Object> p);
+
+	int clearCanceled(Map<String, Object> p);
+
+	int insertServiceEvent(Map<String, Object> p);
+
+	List<Map<String, Object>> canceledServices(Map<String, Object> p);
+
+	List<Map<String, Object>> serviceOrderBasis(Map<String, Object> p);
 }

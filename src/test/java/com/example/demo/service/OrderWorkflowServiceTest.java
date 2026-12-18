@@ -152,6 +152,33 @@ class OrderWorkflowServiceTest {
         var sequence=inOrder(mapper,shortages);sequence.verify(mapper).lockSupplier(anyMap());sequence.verify(shortages).validateSubmission(anyMap(),anyList());
         verify(mapper,never()).insertOrder(anyMap());verify(api,never()).call(eq("/fdapi/service/payer-soldto-order"),any());
     }
+    /** 2026-12-18: 저장된 식단 기준 발주는 품목마다 근거 끼니를 발주와 같은 트랜잭션에 남긴다(품목 식재료가 필요한 끼니만) */
+    @Test void planOrderRecordsTheMealsEachItemWasOrderedFor() {
+        payload.withObject("/order").putObject("shortage_criteria").put("source","PLAN").put("table_id","T1");
+        ((ObjectNode)payload.path("items").get(0)).put("source_ingredient_id","ONION");
+        when(mapper.lockSourceIngredient(anyMap())).thenReturn(Map.of("base_unit","g"));
+        Map<String,Object> lunch=new HashMap<>(Map.of("meal_service_id",11L,"table_id","T1","meal_date","2026-12-21","meal_slot","2","planned_servings",80,"menu_id","M1","ingredient_id","ONION","required_base_qty",4000,"base_unit","g"));
+        Map<String,Object> dinner=new HashMap<>(lunch);dinner.put("meal_service_id",12L);dinner.put("meal_slot","5");dinner.put("planned_servings",30);
+        Map<String,Object> garlic=new HashMap<>(lunch);garlic.put("ingredient_id","GARLIC");
+        when(shortages.planBasis(anyMap())).thenReturn(Map.of("ONION",List.of(lunch,dinner),"GARLIC",List.of(garlic)));
+        assertThat(service.order(payload).get("status")).isEqualTo("ORDERED");
+        verify(mapper,times(2)).insertMealBasis(anyMap());
+        verify(mapper).insertMealBasis(argThat(b->Long.valueOf(12L).equals(b.get("meal_service_id"))&&"1".equals(b.get("client_ord_item"))
+            &&"ACCOUNT".equals(b.get("account_id"))&&b.get("purchase_order_id")!=null&&Integer.valueOf(30).equals(b.get("planned_servings"))));
+        var sequence=inOrder(mapper,manager,api);
+        sequence.verify(mapper).insertItem(anyMap());sequence.verify(mapper,times(2)).insertMealBasis(anyMap());
+        sequence.verify(manager).commit(any());sequence.verify(api).call(eq("/fdapi/service/payer-soldto-order"),any());
+    }
+    @Test void ordersWithoutPlanCriteriaRecordNoMealBasis() {
+        service.order(payload);
+        verify(mapper,never()).insertMealBasis(anyMap());verify(shortages,never()).planBasis(anyMap());
+    }
+    /** 2026-12-18 사용자 결정: 저장 전 식단(DRAFT)으로는 발주하지 않는다 — 근거 끼니를 남길 수 없어서 */
+    @Test void unsavedDraftPlanCannotBeOrdered() {
+        payload.withObject("/order").putObject("shortage_criteria").put("source","DRAFT");
+        assertThatThrownBy(()->service.order(payload)).hasMessageContaining("먼저 저장");
+        verify(mapper,never()).insertOrder(anyMap());verify(api,never()).call(eq("/fdapi/service/payer-soldto-order"),any());
+    }
     @Test void emptyLookupDoesNotEraseKnownOrderFailureOrOriginalExchange() throws Exception {
         Map<String,Object> saved=new HashMap<>(Map.of("account_id","ACCOUNT","purchase_order_id","saved","supplier_code","WELSTORY",
             "status","FAILED","sold_to","A0000001","requested_delivery_date",LocalDate.now().toString(),"client_ord","CLIENT",

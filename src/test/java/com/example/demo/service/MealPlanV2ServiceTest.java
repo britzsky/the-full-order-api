@@ -24,8 +24,33 @@ class MealPlanV2ServiceTest {
     }
     @Test void savesCompletePlanWithSelectedServingsAndRecalculatesRequirements() {
         setup();assertThat(service.saveCompletePlan(payload()).get("id")).isEqualTo("PLAN");
-        verify(mapper).insertService(argThat(p->p.get("planned_servings").equals(30)&&p.get("account_id").equals("ACCOUNT")));
+        verify(mapper).insertService(argThat(p->servings(p)==30&&p.get("account_id").equals("ACCOUNT")));
         verify(mapper).insertRequirements(anyMap());verify(mapper).insertCosts(anyMap());
+    }
+    private static int servings(Map<String,Object> p) { return new java.math.BigDecimal(p.get("planned_servings").toString()).intValueExact(); }
+    private static Map<String,Object> meal(String date,String slot,int code,Object servings) {
+        Map<String,Object> m=new HashMap<>(Map.of("meal_date",date,"meal_slot",slot,"meal_slot_code",code,"menus",List.of(Map.of("menu_id","RICE","menu_name","쌀밥"))));
+        if(servings!=null) m.put("planned_servings",servings);
+        return m;
+    }
+    /** 2026-12-18: 식수는 끼니마다. 끼니 값이 있으면 그것, 없으면 주 기본값 */
+    @Test void eachMealKeepsItsOwnServingsAndFallsBackToTheWeekDefault() {
+        setup();var p=payload();
+        p.put("meals",List.of(meal("2026-09-15","lunch",2,45),meal("2026-09-15","dinner",5,null),meal("2026-09-16","dinner",5,"")));
+        service.saveCompletePlan(p);
+        verify(mapper).insertService(argThat(s->"lunch".equals(s.get("meal_slot"))&&servings(s)==45));
+        verify(mapper,times(2)).insertService(argThat(s->"dinner".equals(s.get("meal_slot"))&&servings(s)==30));
+    }
+    @Test void weekDefaultIsOptionalWhenEveryMealHasServings() {
+        setup();var p=payload();p.remove("planned_servings");
+        p.put("meals",List.of(meal("2026-09-15","lunch",2,12)));
+        assertThat(service.saveCompletePlan(p).get("id")).isEqualTo("PLAN");
+        verify(mapper).insertService(argThat(s->servings(s)==12));
+    }
+    @Test void badMealServingsNamesTheMealAndSavesNothing() {
+        var p=payload();p.put("meals",List.of(meal("2026-09-15","lunch",2,30),meal("2026-09-16","dinner",5,0)));
+        assertThatThrownBy(()->service.saveCompletePlan(p)).hasMessageContaining("2026-09-16").hasMessageContaining("dinner").hasMessageContaining("예정 식수");
+        verify(mapper,never()).insertPlan(anyMap());
     }
     @Test void failurePropagatesWithDateAndMenuInsteadOfReportingSuccess() {
         setup();when(mapper.countCompatibleMenu(anyMap())).thenReturn(0);

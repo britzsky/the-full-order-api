@@ -211,13 +211,18 @@ public class OrderWorkflowService {
 				mapper.lockSupplier(p);
 				for (Map<String,Object> row : rows) OrderAvailability.requireAvailable(row,date,Boolean.TRUE.equals(row.get("delivery_terms_confirmed")));
 				for (Map<String, Object> row : rows) prepareProduct(row);
+				Map<String, List<Map<String, Object>>> basis = Map.of();
 				if (header.hasNonNull("shortage_criteria")) {
 					Map<String, Object> context = json.convertValue(header.path("shortage_criteria"), Map.class);
+					// 2026-12-18 사용자 결정: 식단 기준 발주는 저장된 식단으로만(어느 끼니 기준인지 남겨야 해서)
+					if ("DRAFT".equals(text(context.get("source"))))
+						throw new IllegalArgumentException("저장하지 않은 식단으로는 발주할 수 없습니다. 식단표를 먼저 저장한 뒤 발주하세요.");
 					context.put("account_id", account);
 					context.put("sold_to", site);
 					context.put("supplier_code", supplier);
 					context.put("delivery_date", date.toString());
 					shortages.validateSubmission(context, rows);
+					basis = shortages.planBasis(context);
 				}
 				if (!isOurhome && !requestKey.isBlank()) {
 					Set<String> used = new HashSet<>(mapper.clientOrderKeys(p));
@@ -246,6 +251,7 @@ public class OrderWorkflowService {
 							: margins.rateForProduct(rates, row.get("supplier_id"), row.get("supplier_product_id")));
 				mapper.insertOrder(p);
 				rows.forEach(mapper::insertItem);
+				insertMealBasis(account, rows, basis);
 				mapper.insertExchange(p);
 			});
 		} catch (DuplicateKeyException e) {
@@ -270,6 +276,22 @@ public class OrderWorkflowService {
 			return result(p, "UNKNOWN", true);
 		}
 		return result(p, text(p.get("status")), false);
+	}
+
+	/**
+	 * 발주 품목마다 근거 끼니를 남긴다(2026-12-18). 품목 식재료가 필요한 끼니·메뉴를 발주 당시 날짜·식수·필요량과 함께.
+	 * 끼니를 옮기거나 취소해도 이 기록으로 '이 식단 기준으로 들어온 재료'를 찾는다.
+	 */
+	private void insertMealBasis(String account, List<Map<String, Object>> rows, Map<String, List<Map<String, Object>>> basis) {
+		if (basis.isEmpty()) return;
+		for (Map<String, Object> row : rows)
+			for (Map<String, Object> meal : basis.getOrDefault(text(row.get("source_ingredient_id")), List.of())) {
+				Map<String, Object> line = new HashMap<>(meal);
+				line.put("account_id", account);
+				line.put("purchase_order_id", row.get("purchase_order_id"));
+				line.put("client_ord_item", row.get("client_ord_item"));
+				mapper.insertMealBasis(line);
+			}
 	}
 
 	public Map<String, Object> reconcile(Map<String, Object> input) {
@@ -327,8 +349,13 @@ public class OrderWorkflowService {
 	}
 
 	/** 품목 순서가 바뀌어도 외부 품목키로 연결하며 확인되지 않은 품목은 성공으로 간주하지 않는다. */
-	private void recordResponse(Map<String, Object> p, List<Map<String, Object>> rows, JsonNode response,
+	private void recordResponse(Map<String, Object> p, List<Map<String, Object>> allRows, JsonNode response,
 			boolean reconcile) {
+		// 주문내역관리에서 취소한 품목(2026-12-18)은 공급사 조회에 삭제로 나오므로 대사에서 뺀다
+		List<Map<String, Object>> rows = reconcile
+				? allRows.stream().filter(r -> !"CANCELED".equals(text(r.get("item_status")))).toList() : allRows;
+		if (rows.isEmpty())
+			return;
 		String code = response.path("dataBody").path("resCd").asText("");
 		JsonNode data = response.path("dataBody").path("data");
 		int success = 0, failed = 0;

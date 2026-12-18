@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.example.demo.service.ProcurementService;
 import com.example.demo.service.OrderWorkflowService;
+import com.example.demo.service.OrderChangeService;
 import com.example.demo.service.PurchaseOrderInspectionService;
 import com.example.demo.service.ReceiptPostingService;
 import com.example.demo.service.SupplierOrderMonitorService;
@@ -27,9 +28,12 @@ public class ProcurementController {
 	private final ReceiptPostingService receipts;
 	private final SupplierOrderMonitorService monitor;
 	private final PurchaseOrderInspectionService inspections;
+	private final OrderChangeService changes;
 
 	public ProcurementController(ProcurementService service, OrderWorkflowService workflow,
-			ReceiptPostingService receipts, SupplierOrderMonitorService monitor, PurchaseOrderInspectionService inspections) {
+			ReceiptPostingService receipts, SupplierOrderMonitorService monitor, PurchaseOrderInspectionService inspections,
+			OrderChangeService changes) {
+		this.changes = changes;
 		this.service = service;
 		this.workflow = workflow;
 		this.receipts = receipts;
@@ -61,6 +65,23 @@ public class ProcurementController {
 	public ResponseEntity<?> orders(@RequestParam Map<String, Object> params, jakarta.servlet.http.HttpServletRequest request) {
 		// 품목마다 나만의 식재료(하트) 여부를 함께 준다(입고 화면에서 바로 지정)
 		return execute(() -> workflow.list(com.example.demo.security.FavoriteOwner.of(request, params).applyTo(params)));
+	}
+
+	/*
+	 * part : 발주관리 method : orderHistory comment : 주문내역관리(2026-12-18) — 납품일 기간(delivery_from~delivery_to) 발주서·품목·품목 변경 이력, 바꿀 수 있는지
+	 */
+	@GetMapping("/OrderHistory")
+	public ResponseEntity<?> orderHistory(@RequestParam Map<String, Object> params, jakarta.servlet.http.HttpServletRequest request) {
+		return execute(() -> changes.history(com.example.demo.security.FavoriteOwner.of(request, params).applyTo(params)));
+	}
+
+	/*
+	 * part : 발주관리 method : orderChange comment : 주문내역관리 — 보낸 주문의 수량 변경·품목 취소(order_qty 0)를 공급사에 바로 반영(웰스토리 ordStatus U, 아워홈 crud U/D)
+	 * body: account_id, purchase_order_id, changes:[{client_ord_item, order_qty}]
+	 */
+	@PostMapping("/OrderChange")
+	public ResponseEntity<?> orderChange(@RequestBody JsonNode payload) {
+		return execute(() -> changes.change(payload));
 	}
 
 	/*
