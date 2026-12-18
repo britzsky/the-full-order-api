@@ -55,7 +55,12 @@
            NULLIF(i.source_ingredient_id,'') ingredient_id,
            COALESCE(ai.ingredient_name_std,ai.ingredient_name_raw) ingredient_name,ai.base_unit ingredient_base_unit,
            COALESCE(i.product_name_snapshot,p.product_name) product_name,p.base_qty product_base_qty,p.base_unit product_base_unit,
-           p.alt_base_qty,p.alt_base_unit,p.tax_type product_tax_type,ai.default_location_id,ss.supplier_account_site_id,
+           p.alt_base_qty,p.alt_base_unit,p.tax_type product_tax_type,
+           <!-- 규격(2026-12-18 주문내역관리): 발주 당시 공급사 원문(아워홈 goodsz, 웰스토리 standard) → 없으면 포장 수량/발주단위 -->
+           COALESCE(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot,'$.provider_realtime_product.goodsz')),'null'),''),
+                    NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot,'$.provider_realtime_product.standard')),'null'),''),
+                    CASE WHEN p.package_qty&gt;0 AND NOT (p.package_qty=1 AND p.package_unit=i.order_unit)
+                         THEN CONCAT(TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(p.package_qty AS CHAR))),p.package_unit,'/',i.order_unit) END) product_spec,ai.default_location_id,ss.supplier_account_site_id,
            (SELECT su.supplier_code FROM tb_supplier su WHERE su.supplier_id=po.supplier_id) supplier_code,
            <choose><when test="favorite_owner_type != null">CASE WHEN fp.favorite_product_id IS NULL THEN 'N' ELSE 'Y' END</when><otherwise>NULL</otherwise></choose> favorite_yn
     FROM tb_account_purchase_order_item i
