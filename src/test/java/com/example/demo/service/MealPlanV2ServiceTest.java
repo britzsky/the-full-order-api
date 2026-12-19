@@ -9,7 +9,8 @@ import com.example.demo.mapper.MealPlanV2Mapper;
 
 class MealPlanV2ServiceTest {
     private final MealPlanV2Mapper mapper=mock(MealPlanV2Mapper.class);
-    private final MealPlanV2Service service=new MealPlanV2Service(mapper,mock(MealUsageService.class));
+    private final MealUsageService usage=mock(MealUsageService.class);
+    private final MealPlanV2Service service=new MealPlanV2Service(mapper,usage);
     private Map<String,Object> payload() {
         return new HashMap<>(Map.of("table_id","PLAN","account_id","ACCOUNT","table_year",2026,"table_month",9,"table_week",2,
             "planned_servings",30,"meals",List.of(Map.of("meal_date","2026-09-15","meal_slot","lunch","meal_slot_code",2,
@@ -68,6 +69,30 @@ class MealPlanV2ServiceTest {
         setup();
         when(mapper.selectServiceCostValidation(anyMap())).thenReturn(Map.of("menu_count",1,"recipe_menu_count",0,"ingredient_count",0,"missing_menu_count",0));
         assertThat(service.saveCompletePlan(payload()).get("id")).isEqualTo("PLAN");
+    }
+    /**
+     * 2026-12-19 버그: 사용자가 취소한 끼니(cancel_key=자기 ID)가 식단을 다시 저장할 때 reopen으로 DRAFT가 되어 되살아나고,
+     * 같은 자리에 새 줄도 생겨 필요량이 두 번 잡혔다. 저장은 취소한 끼니를 건드리지 않는다(같은 자리의 일반 줄은 그대로 되살림).
+     */
+    @Test void savingPlanDoesNotReviveUserCanceledMeal() {
+        setup();
+        Map<String,Object> canceled=new HashMap<>(Map.of("meal_service_id",9,"meal_date","2026-09-15","meal_slot","lunch","status","CANCELED","cancel_key","9"));
+        Map<String,Object> live=new HashMap<>(Map.of("meal_service_id",8,"meal_date","2026-09-15","meal_slot","lunch","status","DRAFT","cancel_key",""));
+        when(mapper.services(anyMap())).thenReturn(List.of(canceled,live));
+        service.saveCompletePlan(payload());
+        verify(usage,never()).reopen(argThat(p->Integer.valueOf(9).equals(p.get("meal_service_id"))));
+        verify(usage,never()).cancel(argThat(p->Integer.valueOf(9).equals(p.get("meal_service_id"))));
+        verify(usage).reopen(argThat(p->Integer.valueOf(8).equals(p.get("meal_service_id"))));
+    }
+    /** 2026-12-19 버그: 화면용 상세 조회는 취소한 끼니를 빼고 돌려준다(취소한 메뉴가 식단표·편집 창에 남던 문제) */
+    @Test void detailsForScreenHideCanceledMeals() {
+        service.details(Map.of("account_id","ACCOUNT","table_id","PLAN"));
+        verify(mapper).details(argThat(p->"Y".equals(p.get("exclude_canceled"))&&"PLAN".equals(p.get("table_id"))));
+    }
+    @Test void userCanceledOnlyWhenCancelKeyIsSet() {
+        assertThat(MealPlanV2Service.userCanceled(Map.of("cancel_key","9"))).isTrue();
+        assertThat(MealPlanV2Service.userCanceled(Map.of("cancel_key",""))).isFalse();
+        assertThat(MealPlanV2Service.userCanceled(Map.of("status","CANCELED"))).isFalse(); // 반영 SQL 전 DB(칸 없음)
     }
     @Test void missingServingsDoesNotCreateAHeader() {
         var p=payload();p.remove("planned_servings");

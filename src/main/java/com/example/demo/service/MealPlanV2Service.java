@@ -41,7 +41,21 @@ public class MealPlanV2Service {
 				catch (java.time.format.DateTimeParseException e) { throw new IllegalArgumentException("날짜는 YYYY-MM-DD 형식이어야 합니다."); }
 			}
 		}
-		return mapper.details(p);
+		// 화면(식단표 보기·편집·인쇄)에는 취소한 끼니를 보이지 않는다(2026-12-19 버그 수정: 취소한 메뉴가 그대로 보이고,
+		// 편집 창으로 다시 저장하면 되살아났음). 내부 처리(메뉴 수정·삭제·되살리기)는 mapper.details를 바로 써서 영향 없음.
+		Map<String, Object> query = new java.util.HashMap<>(p);
+		query.put("exclude_canceled", "Y");
+		return mapper.details(query);
+	}
+
+	/**
+	 * 사용자가 끼니 취소(MealCancelService.cancel)로 비운 줄인지 — cancel_key에 자기 ID가 들어 있다.
+	 * 식단 저장은 이 줄을 다시 살리거나 건드리지 않는다. 되살리기는 MealCancelService.restore로만 한다.
+	 * cancel_key 칸이 없는 DB(반영 SQL 2026-12-18_02 전)에서는 값이 없으므로 false.
+	 */
+	static boolean userCanceled(Map<String, Object> row) {
+		Object key = row.get("cancel_key");
+		return key != null && !key.toString().isBlank();
 	}
 
 	public List<Map<String, Object>> costs(Map<String, Object> p) {
@@ -69,7 +83,8 @@ public class MealPlanV2Service {
 			mealServings.add(servings);
 		}
 		createPlan(b);
-		for (var existing : mapper.services(b)) usage.cancel(existing);
+		// 다시 쓰기 전에 기존 끼니를 모두 취소한다(같은 자리는 아래 createService가 되살림). 사용자가 취소한 끼니는 그대로 둔다
+		for (var existing : mapper.services(b)) if (!userCanceled(existing)) usage.cancel(existing);
 		int mealIndex = 0;
 		for (Object value : meals) {
 			if (!(value instanceof Map<?, ?> meal))
@@ -177,7 +192,9 @@ public class MealPlanV2Service {
 		validateMealPlanType(b);
 		applyServerCalculatedBudget(b);
 		// Lock and restore before an upsert can replace the old requirements.
+		// 사용자가 취소한 끼니(cancel_key 있음)는 되살리지 않는다 — 같은 자리 새 식단은 cancel_key=''인 새 줄로 들어간다(2026-12-19 버그 수정)
 		for (var existing : mapper.services(b)) {
+			if (userCanceled(existing)) continue;
 			if (String.valueOf(existing.get("meal_date")).equals(String.valueOf(b.get("meal_date")))
 					&& String.valueOf(existing.get("meal_slot")).equals(String.valueOf(b.get("meal_slot")))) usage.reopen(existing);
 		}
