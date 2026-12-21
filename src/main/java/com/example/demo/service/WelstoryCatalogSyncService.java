@@ -384,7 +384,7 @@ public class WelstoryCatalogSyncService {
 		p.put("price_context_value", year + "-" + period);
 		p.put("purchase_price", decimal(first(row, "price")));
 		p.put("currency", "KRW");
-		p.put("effective_from", date(first(row, "periodFromDt"), LocalDateTime.now().toString()));
+		p.put("effective_from", date(first(row, "periodFromDt"), LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).toString()));
 		p.put("effective_to", endDate(first(row, "periodToDt")));
 		p.put("price_provider_attributes", json(row));
 		mapper.closeOfferPrice(p);

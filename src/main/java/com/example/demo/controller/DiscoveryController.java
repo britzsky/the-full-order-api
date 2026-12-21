@@ -38,7 +38,7 @@ public class DiscoveryController {
 	public ResponseEntity<?> menus(@RequestParam Map<String, Object> params) {
 		if (text(params.get("account_id")).isBlank())
 			return ResponseEntity.badRequest().body(Map.of("message", "거래처를 확인하세요."));
-		params.putIfAbsent("meal_date", LocalDate.now().toString());
+		params.putIfAbsent("meal_date", LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString());
 		try {
 			LocalDate.parse(text(params.get("meal_date")));
 		} catch (java.time.format.DateTimeParseException e) {

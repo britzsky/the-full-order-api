@@ -56,7 +56,7 @@ public class WorkspaceController {
             FROM """+com.example.demo.mapper.AccountSource.TABLE+"""
                   a WHERE a.del_yn='N'
             """+scope+" ORDER BY pending_orders DESC,due_receipts DESC,a.account_name LIMIT 500",args);
-        return Map.of("role",user.headquarters()?"HEADQUARTERS":"SITE","accounts",rows,"checked_at",java.time.LocalDateTime.now().toString());
+        return Map.of("role",user.headquarters()?"HEADQUARTERS":"SITE","accounts",rows,"checked_at",java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).toString());
     }
     /** 본사 홈 '오늘 할 일'(전체 거래처): 식단표 제작 필요·발주 필요·위생 조치 필요 업장 목록(account_id가 있으면 그 거래처만). 본사만(WorkspaceAccess.authorize). */
     @GetMapping("/hq-overview")

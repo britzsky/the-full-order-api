@@ -45,7 +45,7 @@ public class OurhomeCatalogSyncJobs {
 		job.put("account_id", account);
 		job.put("siteCode", site);
 		job.put("deliveryDate", date);
-		job.put("started_at", LocalDateTime.now().toString());
+		job.put("started_at", LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).toString());
 		jobs.put(id, job);
 		Map<String, Object> command = new HashMap<>(input);
 		try {
@@ -72,7 +72,7 @@ public class OurhomeCatalogSyncJobs {
 			job.put("message", "상품 저장에 실패했습니다. 잠시 후 다시 시도해주세요.");
 			job.put("status", "FAILED");
 		} finally {
-			job.put("finished_at", LocalDateTime.now().toString());
+			job.put("finished_at", LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).toString());
 		}
 	}
 
@@ -94,7 +94,7 @@ public class OurhomeCatalogSyncJobs {
 	}
 
 	private void cleanup() {
-		var limit = LocalDateTime.now().minusMinutes(KEEP_MINUTES);
+		var limit = LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).minusMinutes(KEEP_MINUTES);
 		jobs.values().removeIf(j -> j.get("finished_at") != null && LocalDateTime.parse(j.get("finished_at").toString()).isBefore(limit));
 	}
 

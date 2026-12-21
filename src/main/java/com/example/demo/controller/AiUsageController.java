@@ -39,7 +39,7 @@ public class AiUsageController {
 			@RequestParam(value = "account_id", required = false) String accountId) {
 		LocalDate end, start;
 		try {
-			end = to == null || to.isBlank() ? LocalDate.now() : LocalDate.parse(to);
+			end = to == null || to.isBlank() ? LocalDate.now(java.time.ZoneId.of("Asia/Seoul")) : LocalDate.parse(to);
 			start = from == null || from.isBlank() ? end.withDayOfMonth(1) : LocalDate.parse(from);
 		} catch (DateTimeParseException e) {
 			return ResponseEntity.badRequest().body(Map.of("code", 400, "message", "기간은 YYYY-MM-DD 형식이어야 합니다."));

@@ -99,7 +99,7 @@ public class SupplierCatalogService {
 		body.put("base_qty", QuantityUnits.convert((BigDecimal) body.get("base_qty"), body.get("base_unit"), baseUnit));
 		body.put("base_unit", QuantityUnits.unit(baseUnit));
 		// The editor saves the current price, including repeated edits on the same day.
-		body.put("effective_from", LocalDateTime.now().withNano(0));
+		body.put("effective_from", LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).withNano(0));
 		body.put("effective_to", null);
 	}
 

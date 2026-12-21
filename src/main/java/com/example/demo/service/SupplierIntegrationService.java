@@ -130,7 +130,7 @@ public class SupplierIntegrationService {
 			try { limit = Integer.valueOf(params.get("limit").toString().trim()); } catch (NumberFormatException e) { limit = -1; }
 			if (limit < 1 || limit > 1000) throw new IllegalArgumentException("limit은 1~1000이어야 합니다.");
 		}
-		params.putIfAbsent("delivery_date", java.time.LocalDate.now().toString());
+		params.putIfAbsent("delivery_date", java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString());
 		java.time.LocalDate deliveryDate = java.time.LocalDate.parse(params.get("delivery_date").toString());
 		params.put("price_at", deliveryDate.toString());
 		List<Map<String, Object>> rows = mapper.offers(params);
@@ -151,7 +151,9 @@ public class SupplierIntegrationService {
 			Object synced = row.get("last_synced_at");
 			boolean stale = synced == null;
 			if (synced instanceof java.sql.Timestamp timestamp)
-				stale = timestamp.toLocalDateTime().isBefore(java.time.LocalDateTime.now().minusHours(24));
+				stale = timestamp.toInstant().isBefore(java.time.Instant.now().minus(java.time.Duration.ofHours(24)));
+			else if (synced instanceof java.time.LocalDateTime time)
+				stale = time.isBefore(java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).minusHours(24));
 			row.put("stale", stale);
 			boolean orderable = "ACTIVE".equals(row.get("product_status")) && !"N".equals(row.get("orderable_yn"))
 					&& decimal(row.get("purchase_price")).signum() > 0 && decimal(row.get("base_qty")).signum() > 0;

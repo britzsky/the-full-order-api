@@ -48,12 +48,12 @@ public class ShortageProcurementService {
 					throw new IllegalArgumentException("예정 식수 입력 오류 · 1~1000000 정수 입력 요망");
 			}
 		}
-		LocalDate from = LocalDate.parse(text(p.getOrDefault("date_from", LocalDate.now().toString())));
+		LocalDate from = LocalDate.parse(text(p.getOrDefault("date_from", LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString())));
 		LocalDate to = LocalDate.parse(text(p.getOrDefault("date_to", from.plusDays(6).toString())));
 		if (to.isBefore(from) || to.isAfter(from.plusDays(366)))
 			throw new IllegalArgumentException("조회 기간 오류 · 1~367일 범위 선택 요망");
 		LocalDate delivery = LocalDate.parse(text(p.getOrDefault("delivery_date", from.toString())));
-		if (delivery.isBefore(LocalDate.now()) || delivery.isAfter(to))
+		if (delivery.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))) || delivery.isAfter(to))
 			throw new IllegalArgumentException("납품일은 오늘 이후, 조회 종료일 이전이어야 합니다.");
 		int days = Integer.parseInt(text(p.getOrDefault("average_days", 30)));
 		int coverage = Integer.parseInt(text(p.getOrDefault("coverage_days", 1)));
@@ -138,7 +138,7 @@ public class ShortageProcurementService {
 				continue;
 			}
 			LocalDate date = rowDate(row.get("delivery_date"), LocalDate.parse(text(p.get("date_from"))));
-			if (date.isBefore(LocalDate.now())) {
+			if (date.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Seoul")))) {
 				b.overdue = b.overdue.add(quantity);
 				b.issues.add("납품일 지난 미입고 주문 · 수령/취소 처리 요망");
 				continue;
@@ -172,7 +172,7 @@ public class ShortageProcurementService {
 				Bucket b = buckets.computeIfAbsent(text(row.get("ingredient_id")), k -> new Bucket(row));
 				BigDecimal quantity = b.quantity(row);
 				b.prior = b.prior.add(quantity);
-				b.priorByDate.merge(rowDate(row.get("meal_date"),LocalDate.now()),quantity,BigDecimal::add);
+				b.priorByDate.merge(rowDate(row.get("meal_date"),LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))),quantity,BigDecimal::add);
 			}
 		} else if ("FAVORITE_MENU".equals(source)) {
 			if (text(p.get("favorite_owner_type")).isBlank()) throw new IllegalArgumentException("나만의 메뉴 주인 확인 요망");
@@ -307,7 +307,7 @@ public class ShortageProcurementService {
 		}
 		rows.sort(Comparator.comparing(r -> text(r.get("ingredient_name"))));
 		return Map.of("criteria", p, "ingredients", rows, "unconfigured_count", unknown, "checked_at",
-				java.time.LocalDateTime.now().toString(), "missing_recipe_menus", new java.util.ArrayList<>(missingRecipeMenus.values()));
+				java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).toString(), "missing_recipe_menus", new java.util.ArrayList<>(missingRecipeMenus.values()));
 	}
 
 	/**

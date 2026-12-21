@@ -428,7 +428,7 @@ public class OrderWorkflowService {
 			LocalDateTime ordered = at instanceof LocalDateTime time ? time
 					: at instanceof java.sql.Timestamp stamp ? stamp.toLocalDateTime()
 					: LocalDateTime.parse(at.toString().replace(' ', 'T'));
-			return ordered.plus(NOT_FOUND_GRACE).isBefore(LocalDateTime.now());
+			return ordered.plus(NOT_FOUND_GRACE).isBefore(LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")));
 		} catch (RuntimeException e) { return false; }
 	}
 

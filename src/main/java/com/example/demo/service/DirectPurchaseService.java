@@ -36,7 +36,7 @@ public class DirectPurchaseService {
         LocalDate date;
         try { date = LocalDate.parse(text(body.get("purchase_date"))); }
         catch (Exception e) { throw new IllegalArgumentException("구매일을 확인해주세요."); }
-        if (date.isAfter(LocalDate.now())) throw new IllegalArgumentException("구매일은 오늘 이후일 수 없습니다.");
+        if (date.isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Seoul")))) throw new IllegalArgumentException("구매일은 오늘 이후일 수 없습니다.");
         if (!text(body.get("expiration_date")).isEmpty()) {
             try { LocalDate.parse(text(body.get("expiration_date"))); }
             catch (Exception e) { throw new IllegalArgumentException("소비기한을 확인해주세요."); }
