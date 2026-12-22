@@ -12,6 +12,15 @@
     LEFT JOIN tb_account_ingredient_master i ON i.account_id=ms.account_id AND i.ingredient_id=r.ingredient_id
    WHERE r.meal_service_id=#{meal_service_id} ORDER BY r.ingredient_id,r.menu_id
  </select>
+ <!-- 식사에 담긴 메뉴 수와 그중 재고를 쓰는 메뉴 수. '레시피 없는 메뉴'(거래처 메뉴 또는 본사 메뉴 no_recipe_yn=Y)는 재고와 무관(식단 저장 검사와 같은 기준) -->
+ <select id="menuKinds" resultType="map">
+  SELECT COUNT(*) menu_count,
+         COALESCE(SUM(CASE WHEN COALESCE(am.no_recipe_yn,'N')='Y' OR COALESCE(hm.no_recipe_yn,'N')='Y' THEN 0 ELSE 1 END),0) stock_menu_count
+    FROM tb_account_table_meals_detail d
+    LEFT JOIN tb_account_menu_master am ON am.account_id=d.account_id AND am.menu_id=d.menu_id
+    LEFT JOIN tb_menu_master hm ON hm.menu_id=d.menu_id
+   WHERE d.meal_service_id=#{meal_service_id}
+ </select>
  <!-- 주(식단표) 식사 목록. 수정 저장으로 확정이 풀린(복원 이력이 있는) 미확정 식사는 재확정 필요로 표시한다. -->
  <select id="weekMeals" resultType="map">
   SELECT s.meal_service_id,s.table_id,DATE_FORMAT(s.meal_date,'%Y-%m-%d') meal_date,s.meal_slot,s.status,s.planned_servings,s.actual_servings,
@@ -24,6 +33,16 @@
     JOIN tb_account_table_meals t ON t.table_id=s.table_id AND t.account_id=s.account_id
    WHERE s.account_id=#{account_id} AND s.table_id=#{table_id} AND t.status&lt;&gt;'CANCELED'
    ORDER BY s.meal_date,COALESCE((SELECT sm0.display_order FROM tb_meal_slot_master sm0 WHERE sm0.meal_slot_code=s.meal_slot_code),s.meal_slot_code),s.meal_service_id
+ </select>
+ <!-- 자동 사용 확정 대상(2026-12-22): 모든 거래처에서 date_from~date_to(어제까지) 미확정 식사. 거래처별로 식사 순서대로(앞 식사가 오래된 재고를 먼저 쓰게).
+      재고 시작일이 있는 거래처의 그날 이후 식사만 — 재고를 시작하지 않은 거래처, 시작 전 식사(기초재고에서 빠지면 안 됨)는 건드리지 않는다 -->
+ <select id="autoConfirmTargets" resultType="map">
+  SELECT s.meal_service_id,s.account_id,DATE_FORMAT(s.meal_date,'%Y-%m-%d') meal_date,s.meal_slot
+    FROM tb_account_meal_service s
+    JOIN tb_account_table_meals t ON t.table_id=s.table_id AND t.account_id=s.account_id
+    JOIN tb_account_inventory_setting st ON st.account_id=s.account_id AND s.meal_date&gt;=st.inventory_start_date
+   WHERE s.meal_date BETWEEN #{date_from} AND #{date_to} AND s.status NOT IN ('COMPLETED','CANCELED') AND t.status&lt;&gt;'CANCELED'
+   ORDER BY s.account_id,s.meal_date,COALESCE((SELECT sm0.display_order FROM tb_meal_slot_master sm0 WHERE sm0.meal_slot_code=s.meal_slot_code),s.meal_slot_code),s.meal_service_id
  </select>
  <!-- 사용 확정 전에 입고 확정이 필요한 발주(납품일이 확정 대상 마지막 날 이전인 미입고·부분입고). -->
  <select id="unreceivedOrders" resultType="map">

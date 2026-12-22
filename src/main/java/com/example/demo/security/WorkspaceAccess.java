@@ -55,6 +55,8 @@ public class WorkspaceAccess {
             || path.startsWith("/v2/supplier-integration/ourhome/")
             || path.equals("/Menu/MenuSave") || path.equals("/Menu/RecipeSave")
             || path.startsWith("/v2/ai-usage")
+            // 배치 실행 기록(2026-12-22): 본사만
+            || path.startsWith("/v2/batch-runs")
             || (!read && path.equals("/v2/ingredients"))
             // 공급사 카탈로그: 상품·가격(공급가)은 조회도 본사만(2026-12-09 이익율 분리). 공급사 목록 조회만 현장 허용
             || (path.startsWith("/v2/catalog/") && !(read && path.equals("/v2/catalog/suppliers")))

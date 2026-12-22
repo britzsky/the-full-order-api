@@ -18,13 +18,19 @@ import org.springframework.stereotype.Component;
 public class WelstoryCycleScheduler {
 	private static final Logger log = LoggerFactory.getLogger(WelstoryCycleScheduler.class);
 	private final WelstoryCycleSyncService cycles;
+	private final BatchRunLogService runs;
 
-	public WelstoryCycleScheduler(WelstoryCycleSyncService cycles) {
+	public WelstoryCycleScheduler(WelstoryCycleSyncService cycles, BatchRunLogService runs) {
 		this.cycles = cycles;
+		this.runs = runs;
 	}
 
 	@Scheduled(cron = "${welstory.cycle-sync.cron:0 20 3 * * *}", zone = "Asia/Seoul")
 	public void run() {
-		log.info("웰스토리 순기 판가 배치 결과: {}", cycles.syncAll("SYSTEM"));
+		// 사업장마다 한 줄 결과. 실패한 사업장은 error가 있다
+		log.info("웰스토리 순기 판가 배치 결과: {}", runs.run("WELSTORY_CYCLE", () -> cycles.syncAll("SYSTEM"), r -> {
+			int failed = (int) r.stream().filter(site -> site.containsKey("error")).count();
+			return new BatchRunLogService.Counts(r.size() - failed, failed);
+		}));
 	}
 }

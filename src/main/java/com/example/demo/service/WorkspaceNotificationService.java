@@ -36,6 +36,12 @@ public class WorkspaceNotificationService {
             String key="MEAL:"+meal.get("meal_service_id");active.add(key);
             put(account,key,"TASK","오늘 실제 사용 확인 · "+meal.get("meal_slot"),"/operations/table-meals",meal.get("meal_date").toString());
         }
+        // 자동 사용 확정이 실패해 남은 지난 식사(MEAL_AUTO:)는 사람이 확정·취소할 때까지 열어 둔다(제목에 실패 이유가 있어 여기서 다시 쓰지 않음).
+        for(var row:jdbc.queryForList("""
+            SELECT n.event_key FROM tb_workspace_notification n
+              JOIN tb_account_meal_service s ON s.account_id=n.account_id AND s.meal_service_id=SUBSTRING(n.event_key,11)
+             WHERE n.account_id=? AND n.event_key LIKE 'MEAL_AUTO:%' AND n.status<>'RESOLVED' AND s.status NOT IN ('COMPLETED','CANCELED')
+            """,account)) active.add(row.get("event_key").toString());
         var today=LocalDate.now(ZoneId.of("Asia/Seoul"));
         var criteria=new HashMap<String,Object>();criteria.put("account_id",account);criteria.put("source","PLAN");criteria.put("date_from",today.toString());criteria.put("date_to",today.plusDays(7).toString());criteria.put("delivery_date",today.toString());criteria.put("skip_offers",true);
         var result=shortages.shortages(criteria);
@@ -106,6 +112,17 @@ public class WorkspaceNotificationService {
     public void mealChanged(String account,String table,String actor) {
         lock(account);
         put(account,"PLAN:"+hash(table),"MEAL_CHANGE","식단이 저장·변경되었습니다. 기존 발주와 부족량을 확인해주세요.","/operations/table-meals",UUID.randomUUID()+"|"+actor);
+    }
+    /**
+     * 자동 사용 확정 실패(재고 부족 등). 확정할 때까지 닫을 수 없는 업무(TASK)로 남기고, 확정·취소되면 refresh가 닫는다.
+     * 밤마다 같은 이유로 다시 실패하면 내용이 같아 다시 열지 않는다.
+     */
+    @Transactional
+    public void mealAutoConfirmFailed(String account,Object mealServiceId,String mealLabel,String reason) {
+        lock(account);
+        String title="사용 확정 필요(자동 확정 실패) · "+mealLabel+" · "+reason;
+        if(title.length()>300) title=title.substring(0,300);
+        put(account,"MEAL_AUTO:"+mealServiceId,"TASK",title,"/operations/table-meals",reason);
     }
     private static String hash(String value) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }

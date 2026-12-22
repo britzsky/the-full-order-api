@@ -155,7 +155,8 @@ public class MealUsageService {
      */
     private void consume(Map<String,Object> s,BigDecimal servings,Map<String,Map<String,Object>> summary,List<Map<String,Object>> shortfalls) {
         List<Map<String,Object>> requirements=mapper.requirements(s);
-        if(requirements.isEmpty()) throw new IllegalArgumentException("식단 필요량을 먼저 계산해주세요.");
+        // '레시피 없는 메뉴'(발주·재고와 무관)만 있는 식사는 뺄 재고가 없으므로 차감 없이 확정한다(2026-12-22). 완제품은 자기 자신이 식재료 1줄이라 여기 오지 않는다.
+        if(requirements.isEmpty() && !onlyNoRecipeMenus(s)) throw new IllegalArgumentException("식단 필요량을 먼저 계산해주세요.");
         for(var requirement:requirements) {
             Map<String,Object> p=new HashMap<>(s); p.putAll(requirement);
             BigDecimal remaining=n(requirement.get("qty_per_person")).multiply(servings);
@@ -223,6 +224,12 @@ public class MealUsageService {
             }
         }
         s.put("status","COMPLETED"); s.put("actual_servings",servings); mapper.status(s);
+    }
+
+    /** 메뉴가 하나 이상 있고 모두 '레시피 없는 메뉴'인 식사 */
+    private boolean onlyNoRecipeMenus(Map<String,Object> s) {
+        Map<String,Object> kinds=mapper.menuKinds(s);
+        return kinds!=null && n(kinds.get("menu_count")).signum()>0 && n(kinds.get("stock_menu_count")).signum()==0;
     }
 
     private static BigDecimal sameUnit(BigDecimal quantity,Object from,Object to) {

@@ -24,11 +24,13 @@ public class PurchaseHistoryNightlyScheduler {
 	private static final Logger log = LoggerFactory.getLogger(PurchaseHistoryNightlyScheduler.class);
 	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 	private final PurchaseHistoryImportService history;
+	private final BatchRunLogService runs;
 	private final LocalTime stopAt;
 
-	public PurchaseHistoryNightlyScheduler(PurchaseHistoryImportService history,
+	public PurchaseHistoryNightlyScheduler(PurchaseHistoryImportService history, BatchRunLogService runs,
 			@Value("${purchase-history.nightly.stop-at:06:00}") String stopAt) {
 		this.history = history;
+		this.runs = runs;
 		this.stopAt = LocalTime.parse(stopAt.trim());
 	}
 
@@ -36,7 +38,9 @@ public class PurchaseHistoryNightlyScheduler {
 	public void run() {
 		LocalDateTime now = LocalDateTime.now(SEOUL);
 		log.info("밤 구매 이력 시작");
-		log.info("밤 구매 이력 결과: {}", history.runNightly(stopTime(now, stopAt)));
+		// 성공 = 끝까지 받은 사업장, 실패 = 오류가 난 사업장
+		log.info("밤 구매 이력 결과: {}", runs.run("PURCHASE_HISTORY", () -> history.runNightly(stopTime(now, stopAt)),
+				r -> BatchRunLogService.Counts.of(r.get("done"), r.get("with_errors"))));
 	}
 
 	/** 시작 뒤 처음 오는 stopAt(22시에 시작하면 다음 날 06시) */

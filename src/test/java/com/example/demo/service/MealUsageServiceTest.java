@@ -120,4 +120,19 @@ class MealUsageServiceTest {
         assertThatThrownBy(()->service.completeWeek(new HashMap<>(Map.of("account_id","A","table_id","T"))))
             .hasMessageContaining(today+" 중식").hasMessageContaining("재고가 부족합니다");
     }
+    @Test void mealWithOnlyNoRecipeMenusCompletesWithoutDeduction() {
+        setup();when(mapper.requirements(anyMap())).thenReturn(List.of());
+        when(mapper.menuKinds(anyMap())).thenReturn(Map.of("menu_count",2L,"stock_menu_count",new BigDecimal("0")));
+        service.complete(input);
+        assertThat(meal).containsEntry("status","COMPLETED");
+        verify(mapper,never()).insertUsage(anyMap());
+    }
+    @Test void emptyRequirementsStillBlockWhenAStockMenuIsMissingItsRequirement() {
+        setup();when(mapper.requirements(anyMap())).thenReturn(List.of());
+        when(mapper.menuKinds(anyMap())).thenReturn(Map.of("menu_count",2L,"stock_menu_count",new BigDecimal("1")));
+        assertThatThrownBy(()->service.complete(input)).hasMessageContaining("식단 필요량을 먼저 계산해주세요");
+        when(mapper.menuKinds(anyMap())).thenReturn(Map.of("menu_count",0L,"stock_menu_count",new BigDecimal("0")));
+        assertThatThrownBy(()->service.complete(input)).hasMessageContaining("식단 필요량을 먼저 계산해주세요");
+        assertThat(meal).containsEntry("status","DRAFT");
+    }
 }
