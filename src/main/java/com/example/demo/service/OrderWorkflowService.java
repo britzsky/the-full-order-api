@@ -303,6 +303,11 @@ public class OrderWorkflowService {
 		if ("OURHOME".equals(p.get("supplier_code"))) {
             var rows = mapper.items(p);
             JsonNode response = ourhome.reconcile(p, rows);
+            if (resolvePendingChanges(p, rows, ourhomeLines(p, response))) {
+                p.putAll(mapper.order(input));
+                rows = mapper.items(p);
+                response = ourhome.renormalize(response, p, rows);
+            }
             if (!response.path("dataBody").path("data").isEmpty()) recordResponse(p, rows, response, true);
             else if (notFoundLongEnough(p)) recordResponse(p, rows, notFoundResponse(p, rows), true);
             return result(p, text(p.get("status")), false);
@@ -326,8 +331,107 @@ public class OrderWorkflowService {
 					response.path("dataBody").path("resMsg").asText("조회 결과가 없습니다.") + " 기존 주문 처리 상태와 최초 응답을 유지합니다.");
 			return result;
 		}
+		if (resolvePendingChanges(p, mapper.items(p), welstoryLines(p, queryData)))
+			p.putAll(mapper.order(input));
 		recordResponse(p, mapper.items(p), response, true);
 		return result(p, text(p.get("status")), false);
+	}
+
+	/** 공급사 조회에 보이는 품목 한 줄: 수량(없으면 null)과 삭제 여부 */
+	record SupplierLine(BigDecimal qty, boolean deleted) {}
+
+	static Map<String, SupplierLine> welstoryLines(Map<String, Object> p, JsonNode data) {
+		Map<String, SupplierLine> lines = new HashMap<>();
+		Set<String> duplicated = new HashSet<>();
+		for (JsonNode line : data) {
+			if (!line.path("clientOrd").asText(text(p.get("client_ord"))).equals(text(p.get("client_ord"))))
+				continue;
+			String no = line.path("clientOrdItem").asText("").replaceFirst("^0+(?!$)", "");
+			if (no.isBlank())
+				continue;
+			BigDecimal qty = null;
+			try { if (line.hasNonNull("ordQty")) qty = number(line.path("ordQty").asText()); } catch (RuntimeException ignored) { }
+			if (lines.put(no, new SupplierLine(qty, "D".equals(line.path("ordItemStatus").asText()))) != null)
+				duplicated.add(no);
+		}
+		duplicated.forEach(lines::remove);
+		return lines;
+	}
+
+	/** 아워홈 대사 결과에 함께 저장된 원문(provider_response)에서 이 주문의 품목별 확정수량(clhaqty)·삭제(delYn) */
+	static Map<String, SupplierLine> ourhomeLines(Map<String, Object> p, JsonNode normalized) {
+		Map<String, SupplierLine> lines = new HashMap<>();
+		Set<String> duplicated = new HashSet<>();
+		for (JsonNode line : normalized.path("provider_response").path("data")) {
+			if (!text(p.get("client_ord")).equals(line.path("extnOrderKey").asText()))
+				continue;
+			String no = line.path("extnOrderNo").asText("");
+			if (no.isBlank())
+				continue;
+			BigDecimal qty = null;
+			try { if (!line.path("clhaqty").asText("").isBlank()) qty = number(line.path("clhaqty").asText()); } catch (RuntimeException ignored) { }
+			if (lines.put(no, new SupplierLine(qty, "Y".equals(line.path("delYn").asText()))) != null)
+				duplicated.add(no);
+		}
+		duplicated.forEach(lines::remove);
+		return lines;
+	}
+
+	/**
+	 * 주문 변경(주문내역관리) 응답을 못 받은 품목(이력 UNKNOWN)을 공급사 조회 결과로 확정한다(2026-12-21).
+	 * 공급사 수량이 바꾼 수량이거나(수량 변경) 품목이 삭제·사라졌으면(취소) 반영된 것 → 우리 품목에도 적용하고 APPLIED.
+	 * 공급사 수량이 바꾸기 전 수량이면 반영 안 된 것 → REJECTED. 그 밖에는 그대로 두고 아래 대사 판정에 맡긴다.
+	 * 이게 없으면 공급사엔 바뀌었는데 우리 수량은 그대로라 대사가 수량 불일치로 품목을 UNKNOWN으로 만들어 입고·변경이 모두 막힌다.
+	 * @return 품목을 바꿨으면 true(호출한 쪽에서 품목을 다시 읽는다)
+	 */
+	private boolean resolvePendingChanges(Map<String, Object> p, List<Map<String, Object>> rows, Map<String, SupplierLine> lines) {
+		if (lines.isEmpty())
+			return false;
+		List<Map<String, Object>> pending = mapper.pendingItemChanges(p);
+		if (pending == null || pending.isEmpty())
+			return false;
+		boolean changedItems = false;
+		for (Map<String, Object> change : pending) {
+			String no = text(change.get("client_ord_item"));
+			Map<String, Object> row = rows.stream().filter(r -> no.equals(text(r.get("client_ord_item")))).findFirst().orElse(null);
+			if (row == null || number(row.get("received_order_qty")).signum() > 0 || number(row.get("shortage_order_qty")).signum() > 0)
+				continue;
+			boolean cancel = "CANCEL".equals(text(change.get("change_type")));
+			SupplierLine line = lines.get(no);
+			String verdict = null, message = null;
+			if (cancel && (line == null || line.deleted())) {
+				verdict = "APPLIED";
+				message = "주문 대사로 공급사 취소 반영을 확인했습니다.";
+			} else if (line != null && !line.deleted() && line.qty() != null) {
+				if (!cancel && line.qty().compareTo(number(change.get("after_qty"))) == 0) {
+					verdict = "APPLIED";
+					message = "주문 대사로 공급사 수량 변경 반영을 확인했습니다.";
+				} else if (line.qty().compareTo(number(change.get("before_qty"))) == 0) {
+					verdict = "REJECTED";
+					message = "주문 대사 결과 공급사에 반영되지 않았습니다(변경 전 수량 그대로). 필요하면 다시 변경하세요.";
+				}
+			}
+			if (verdict == null)
+				continue;
+			boolean apply = "APPLIED".equals(verdict);
+			Map<String, Object> params = new HashMap<>(change);
+			params.put("account_id", p.get("account_id"));
+			params.put("purchase_order_id", p.get("purchase_order_id"));
+			params.put("change_status", verdict);
+			params.put("supplier_message", message);
+			Boolean updated = tx.execute(s -> {
+				mapper.lockOrder(p);
+				if (mapper.resolveItemChange(params) == 0)
+					return false;
+				if (apply) {
+					mapper.applyConfirmedItemChange(params);
+					mapper.refreshOrderTotal(params);
+				}
+				return apply;
+			});
+			changedItems |= Boolean.TRUE.equals(updated);
+		}
+		return changedItems;
 	}
 
 	public Map<String, Object> markNotReceived(Map<String, Object> input) {

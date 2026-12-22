@@ -153,4 +153,36 @@
       total_amount=(SELECT COALESCE(SUM(i.total_amount),0) FROM tb_goods_receipt_item i WHERE i.goods_receipt_id=r.goods_receipt_id),
       inventory_posted_at=NOW(),mod_at=NOW() WHERE goods_receipt_id=#{goods_receipt_id}
   </update>
+  <!-- 주문 대사(2026-12-21): 품목마다 가장 최근 주문 변경이 응답 유실(UNKNOWN)인 것. 공급사 조회 결과로 반영 여부를 확정한다 -->
+  <select id="pendingItemChanges" resultType="map">
+    SELECT c.change_id,c.client_ord_item,c.change_type,c.before_qty,c.after_qty
+      FROM tb_account_purchase_order_item_change c
+     WHERE c.account_id=#{account_id} AND c.purchase_order_id=#{purchase_order_id} AND c.change_status='UNKNOWN'
+       AND NOT EXISTS (SELECT 1 FROM tb_account_purchase_order_item_change n
+                        WHERE n.purchase_order_id=c.purchase_order_id AND n.client_ord_item=c.client_ord_item AND n.change_id&gt;c.change_id)
+     ORDER BY c.change_id
+  </select>
+  <!-- 공급사에 반영된 것으로 확인된 변경을 품목에 적용(주문내역관리 applyItemChange와 같고, 앞선 대사로 UNKNOWN이 된 품목도 포함) -->
+  <update id="applyConfirmedItemChange">
+    UPDATE tb_account_purchase_order_item
+       SET order_qty=CASE WHEN #{change_type}='CANCEL' THEN order_qty ELSE #{after_qty} END,
+           line_amount=CASE WHEN #{change_type}='CANCEL' THEN line_amount ELSE ROUND(#{after_qty}*unit_price_snapshot,2) END,
+           item_status=CASE WHEN #{change_type}='CANCEL' THEN 'CANCELED' ELSE item_status END,mod_at=NOW()
+     WHERE purchase_order_id=#{purchase_order_id} AND client_ord_item=#{client_ord_item}
+       AND received_order_qty=0 AND shortage_order_qty=0 AND item_status IN ('ORDERED','CONFIRMED','UNKNOWN')
+  </update>
+  <update id="resolveItemChange">
+    UPDATE tb_account_purchase_order_item_change SET change_status=#{change_status},supplier_message=LEFT(#{supplier_message},500)
+     WHERE change_id=#{change_id} AND change_status='UNKNOWN'
+  </update>
+  <!-- 주문내역관리 refreshOrder와 같은 합계·전체 취소 반영 -->
+  <update id="refreshOrderTotal">
+    UPDATE tb_account_purchase_order po
+       SET po.total_amount=(SELECT COALESCE(SUM(i.line_amount),0) FROM tb_account_purchase_order_item i
+                             WHERE i.purchase_order_id=po.purchase_order_id AND i.item_status NOT IN ('CANCELED','FAILED')),
+           po.status=CASE WHEN NOT EXISTS (SELECT 1 FROM tb_account_purchase_order_item i
+                             WHERE i.purchase_order_id=po.purchase_order_id AND i.item_status NOT IN ('CANCELED','FAILED')) THEN 'CANCELED' ELSE po.status END,
+           po.mod_at=NOW()
+     WHERE po.account_id=#{account_id} AND po.purchase_order_id=#{purchase_order_id}
+  </update>
 </mapper>

@@ -34,6 +34,15 @@ public interface OrderWorkflowMapper {
 
 	int insertReconciliation(Map<String, Object> params);
 
+	/** 주문 대사(2026-12-21): 품목별 가장 최근 주문 변경이 응답 유실(UNKNOWN)인 것 */
+	List<Map<String, Object>> pendingItemChanges(Map<String, Object> params);
+
+	int applyConfirmedItemChange(Map<String, Object> params);
+
+	int resolveItemChange(Map<String, Object> params);
+
+	int refreshOrderTotal(Map<String, Object> params);
+
 	int ensureBalance(Map<String, Object> params);
 
 	// 상품만 발주한 품목에 입고할 때 고른 식재료·환산값을 기록

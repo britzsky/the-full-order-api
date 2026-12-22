@@ -54,6 +54,13 @@ public class OurhomeOrderAdapter {
         raw.putObject("result").set("data",json.valueToTree(result.orders()));
         return normalize(raw,p,rows,true);
     }
+    /** 대사 결과(reconcile이 돌려준 값)를 바뀐 품목(주문 변경 확정 뒤)으로 다시 맞춘다. 저장해 둔 원문으로만 하고 아워홈을 다시 부르지 않는다. */
+    public JsonNode renormalize(JsonNode normalized,Map<String,Object> p,List<Map<String,Object>> rows) {
+        ObjectNode raw=json.createObjectNode();
+        raw.set("rtnCd",normalized.path("provider_response").path("rtnCd"));
+        raw.putObject("result").set("data",normalized.path("provider_response").path("data"));
+        return normalize(raw,p,rows,true);
+    }
     JsonNode normalize(JsonNode raw,Map<String,Object> p,List<Map<String,Object>> rows,boolean lookup) {
         ObjectNode response=json.createObjectNode();
         // 공급사 원문이 인증 요청을 echo하더라도 인증값을 교환 이력에 저장하지 않는다.

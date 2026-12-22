@@ -206,6 +206,86 @@ class OrderWorkflowServiceTest {
         verify(mapper).updateItem(argThat(item->"FAILED".equals(item.get("item_status"))&&"NOT_FOUND".equals(item.get("supplier_result_code"))));
         assertThat(saved.get("status")).isEqualTo("FAILED");
     }
+    // 2026-12-21: 주문 변경 응답 유실(UNKNOWN) 뒤 대사 — 공급사 수량으로 변경 반영 여부를 확정해야 품목이 UNKNOWN으로 막히지 않는다
+    private Map<String,Object> welstoryOrder() {
+        Map<String,Object> saved=new HashMap<>(Map.of("account_id","ACCOUNT","purchase_order_id","po","supplier_code","WELSTORY",
+            "status","CONFIRMED","sold_to","A0000001","requested_delivery_date","2026-12-23","client_ord","C1"));
+        when(mapper.order(anyMap())).thenReturn(saved);
+        return saved;
+    }
+    private Map<String,Object> item(int qty) {
+        return new HashMap<>(Map.of("client_ord_item","1","supplier_item_code","1000000001","order_qty",qty,"item_status","CONFIRMED",
+            "received_order_qty",0,"shortage_order_qty",0));
+    }
+    private void pendingChange(String type,int before,int after) {
+        when(mapper.pendingItemChanges(anyMap())).thenReturn(List.of(new HashMap<>(Map.of("change_id",7L,"client_ord_item","1",
+            "change_type",type,"before_qty",before,"after_qty",after))));
+        when(mapper.resolveItemChange(anyMap())).thenReturn(1);
+    }
+    private void welstoryLookup(String line) throws Exception {
+        when(api.call(eq("/fdapi/service/payer-order-list"),any())).thenReturn(json.readTree(
+            "{\"dataBody\":{\"resCd\":\"S0000\",\"data\":["+line+"]}}"));
+    }
+    @Test void lostQuantityChangeThatTheSupplierAppliedIsConfirmedByReconcile() throws Exception {
+        var saved=welstoryOrder();
+        pendingChange("QTY",2,3);
+        when(mapper.items(anyMap())).thenReturn(List.of(item(2)),List.of(item(3)));
+        welstoryLookup("{\"clientOrd\":\"C1\",\"clientOrdItem\":\"001\",\"itemCode\":\"1000000001\",\"ordQty\":\"3\",\"resCd\":\"S0000\"}");
+        service.reconcile(Map.of("account_id","ACCOUNT","purchase_order_id","po"));
+        verify(mapper).resolveItemChange(argThat(c->"APPLIED".equals(c.get("change_status"))&&Long.valueOf(7).equals(c.get("change_id"))));
+        verify(mapper).applyConfirmedItemChange(argThat(c->"QTY".equals(c.get("change_type"))&&Integer.valueOf(3).equals(c.get("after_qty"))));
+        verify(mapper).refreshOrderTotal(anyMap());
+        verify(mapper).updateItem(argThat(i->"CONFIRMED".equals(i.get("item_status"))));
+        assertThat(saved.get("status")).as("수량 불일치로 막히지 않음").isEqualTo("CONFIRMED");
+    }
+    @Test void lostQuantityChangeThatNeverReachedTheSupplierIsMarkedRejected() throws Exception {
+        var saved=welstoryOrder();
+        pendingChange("QTY",2,3);
+        when(mapper.items(anyMap())).thenReturn(List.of(item(2)));
+        welstoryLookup("{\"clientOrd\":\"C1\",\"clientOrdItem\":\"1\",\"itemCode\":\"1000000001\",\"ordQty\":\"2\",\"resCd\":\"S0000\"}");
+        service.reconcile(Map.of("account_id","ACCOUNT","purchase_order_id","po"));
+        verify(mapper).resolveItemChange(argThat(c->"REJECTED".equals(c.get("change_status"))));
+        verify(mapper,never()).applyConfirmedItemChange(anyMap());
+        assertThat(saved.get("status")).isEqualTo("CONFIRMED");
+    }
+    @Test void supplierQuantityMatchingNeitherSideLeavesTheChangeUnknown() throws Exception {
+        welstoryOrder();
+        pendingChange("QTY",2,3);
+        when(mapper.items(anyMap())).thenReturn(List.of(item(2)));
+        welstoryLookup("{\"clientOrd\":\"C1\",\"clientOrdItem\":\"1\",\"itemCode\":\"1000000001\",\"ordQty\":\"5\",\"resCd\":\"S0000\"}");
+        service.reconcile(Map.of("account_id","ACCOUNT","purchase_order_id","po"));
+        verify(mapper,never()).resolveItemChange(anyMap());
+        verify(mapper).updateItem(argThat(i->"UNKNOWN".equals(i.get("item_status"))));
+    }
+    @Test void lostCancelThatTheSupplierDeletedCancelsTheItem() throws Exception {
+        welstoryOrder();
+        pendingChange("CANCEL",2,0);
+        var canceled=item(2);canceled.put("item_status","CANCELED");
+        var other=new HashMap<String,Object>(item(1));other.put("client_ord_item","2");
+        when(mapper.items(anyMap())).thenReturn(List.of(item(2),other),List.of(canceled,other));
+        welstoryLookup("{\"clientOrd\":\"C1\",\"clientOrdItem\":\"1\",\"itemCode\":\"1000000001\",\"ordQty\":\"2\",\"ordItemStatus\":\"D\",\"resCd\":\"S0000\"},"
+            +"{\"clientOrd\":\"C1\",\"clientOrdItem\":\"2\",\"itemCode\":\"1000000001\",\"ordQty\":\"1\",\"resCd\":\"S0000\"}");
+        service.reconcile(Map.of("account_id","ACCOUNT","purchase_order_id","po"));
+        verify(mapper).resolveItemChange(argThat(c->"APPLIED".equals(c.get("change_status"))));
+        verify(mapper).applyConfirmedItemChange(argThat(c->"CANCEL".equals(c.get("change_type"))));
+        verify(mapper,never()).updateItem(argThat(i->"1".equals(i.get("client_ord_item"))));
+    }
+    @Test void ourhomeLostCancelIsConfirmedFromTheSavedLookupWithoutCallingAgain() throws Exception {
+        OurhomeOrderAdapter ourhome=mock(OurhomeOrderAdapter.class);service.setOurhome(ourhome);
+        Map<String,Object> saved=new HashMap<>(Map.of("account_id","ACCOUNT","purchase_order_id","oh","supplier_code","OURHOME",
+            "status","CONFIRMED","sold_to","FU0UR","requested_delivery_date","2026-12-23","client_ord","OH-1"));
+        when(mapper.order(anyMap())).thenReturn(saved);
+        pendingChange("CANCEL",2,0);
+        when(mapper.items(anyMap())).thenReturn(List.of(item(2)));
+        var lookup=json.readTree("{\"provider_response\":{\"rtnCd\":0,\"data\":[{\"extnOrderKey\":\"OH-1\",\"extnOrderNo\":\"1\",\"goodcd\":\"1000000001\",\"clhaqty\":\"2\",\"delYn\":\"Y\"}]},"
+            +"\"dataBody\":{\"resCd\":\"S0000\",\"data\":[{\"clientOrdItem\":\"1\",\"resCd\":\"\"}]}}");
+        when(ourhome.reconcile(anyMap(),anyList())).thenReturn(lookup);
+        when(ourhome.renormalize(any(),anyMap(),anyList())).thenReturn(lookup);
+        service.reconcile(Map.of("account_id","ACCOUNT","purchase_order_id","oh"));
+        verify(mapper).applyConfirmedItemChange(argThat(c->"CANCEL".equals(c.get("change_type"))));
+        verify(ourhome,times(1)).reconcile(anyMap(),anyList());
+        verify(ourhome).renormalize(any(),anyMap(),anyList());
+    }
     @Test void recentOurhomeUnknownOrderIsNotClosedByEmptyLookup() {
         Map<String,Object> recent=new HashMap<>(Map.of("status","UNKNOWN"));
         recent.put("ordered_at",java.time.LocalDateTime.now().minusMinutes(1));

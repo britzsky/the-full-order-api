@@ -36,6 +36,17 @@ class OurhomeOrderAdapterTest {
         assertThat(adapter.normalize(secret,order,List.of(row),false).path("dataBody").path("data").get(0).path("errorMsg").asText()).doesNotContain("abc");
         assertThat(adapter.normalize(raw,order,List.of(row),true).path("dataBody").path("data")).as("조회(대사)에는 적용 안 함").isEmpty();
     }
+    @Test void renormalizeRechecksTheSavedLookupAgainstChangedQuantities(){
+        // 2026-12-21: 주문 변경 응답 유실 뒤 대사 — 공급사 확정수량(clhaqty 0.8)이 우리 수량(0.5)과 달라 확인 필요였다가,
+        // 변경을 반영해 우리 수량을 0.8로 맞추면 저장된 원문만으로(아워홈 재호출 없이) 접수 확인이 된다
+        var raw=raw();((ObjectNode)raw.path("result").path("data").get(0)).put("clhaqty","0.8");
+        var first=adapter.normalize(raw,order,List.of(row),true);
+        assertThat(first.path("dataBody").path("data").get(0).path("provider_verified").asBoolean()).isFalse();
+        var changed=new HashMap<String,Object>(row);changed.put("order_qty",new BigDecimal("0.8"));
+        var again=adapter.renormalize(first,order,List.of(changed));
+        assertThat(again.path("dataBody").path("data").get(0).path("provider_verified").asBoolean()).isTrue();
+        verifyNoInteractions(api);
+    }
     @Test void duplicateResultIdentityIsNotAccepted(){var raw=raw();((ObjectNode)raw.path("result")).withArray("data").add(raw.path("result").path("data").get(0).deepCopy());assertThat(adapter.normalize(raw,order,List.of(row),false).path("dataBody").path("data")).isEmpty();}
     @Test void requestUsesStableExternalKeysAndDecimalStringsWithoutToken(){
         for(String code:List.of("FU0UP","FU0TT")) {
