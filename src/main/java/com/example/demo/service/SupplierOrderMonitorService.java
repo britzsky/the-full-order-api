@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * 공급사 발주 상태 자동 확인(배치용).
- * ① 접수 불명확 주문(SENDING/UNKNOWN/미확정 품목이 남은 PARTIAL_FAILED)을 화면의 '주문 대사'와 같은 경로로 다시 조회한다.
+ * ① 접수 불명확 주문(SENDING/UNKNOWN/미확정 품목이 남은 PARTIAL_FAILED)과 결과를 모르는 주문 변경이 남은 주문(2026-12-28)을 화면의 '주문 대사'와 같은 경로로 다시 조회한다.
  * ② 아워홈 주문의 출고 상태를 조회해 업무 알림으로 알린다. 재고는 바꾸지 않는다 —
  *    clhaqty가 누적/증분인지, 정정·반품·분할 입고가 어떻게 오는지 아워홈 회신 전이라 자동 입고는 하지 않는다(OURHOME_API_REVIEW.md).
  */
@@ -33,17 +33,22 @@ public class SupplierOrderMonitorService {
 		this.notifications = notifications;
 	}
 
-	/** 전송 후 5분(아워홈 반영 지연 대비)이 지난 최근 7일 접수 불명확 주문을 대사한다. */
+	/** 전송 후 5분(아워홈 반영 지연 대비)이 지난 최근 7일 접수 불명확 주문·결과를 모르는 주문 변경을 대사한다. */
 	public Map<String, Object> reconcileUnresolved() {
 		int checked = 0, resolved = 0, failed = 0;
 		for (var order : jdbc.queryForList("""
 				SELECT po.purchase_order_id,po.account_id,po.status FROM tb_account_purchase_order po
 				JOIN tb_supplier s ON s.supplier_id=po.supplier_id
 				WHERE s.supplier_code IN ('WELSTORY','OURHOME')
-				  AND COALESCE(po.ordered_at,po.created_at) BETWEEN DATE_SUB(NOW(),INTERVAL 7 DAY) AND DATE_SUB(NOW(),INTERVAL 5 MINUTE)
+				  AND ((COALESCE(po.ordered_at,po.created_at) BETWEEN DATE_SUB(NOW(),INTERVAL 7 DAY) AND DATE_SUB(NOW(),INTERVAL 5 MINUTE)
 				  AND (po.status IN ('SENDING','UNKNOWN') OR (po.status='PARTIAL_FAILED' AND EXISTS (
 				    SELECT 1 FROM tb_account_purchase_order_item i WHERE i.purchase_order_id=po.purchase_order_id
-				      AND i.item_status NOT IN ('ORDERED','CONFIRMED','FAILED','RECEIVED','PARTIAL_RECEIVED','NOT_RECEIVED','CANCELED'))))
+				      AND i.item_status NOT IN ('ORDERED','CONFIRMED','FAILED','RECEIVED','PARTIAL_RECEIVED','NOT_RECEIVED','CANCELED')))))
+				  OR (po.status IN ('ORDERED','CONFIRMED','PARTIAL_FAILED') AND EXISTS (
+				    SELECT 1 FROM tb_account_purchase_order_item_change c WHERE c.purchase_order_id=po.purchase_order_id AND c.change_status='UNKNOWN'
+				      AND c.created_at BETWEEN DATE_SUB(NOW(),INTERVAL 7 DAY) AND DATE_SUB(NOW(),INTERVAL 5 MINUTE)
+				      AND NOT EXISTS (SELECT 1 FROM tb_account_purchase_order_item_change n WHERE n.purchase_order_id=c.purchase_order_id
+				        AND n.client_ord_item=c.client_ord_item AND n.change_id>c.change_id))))
 				ORDER BY COALESCE(po.ordered_at,po.created_at) LIMIT 100
 				""")) {
 			checked++;

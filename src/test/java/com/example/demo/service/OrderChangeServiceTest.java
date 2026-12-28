@@ -42,7 +42,18 @@ class OrderChangeServiceTest {
 		PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
 		when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
 		service = new OrderChangeService(mapper, mock(OrderWorkflowService.class), welstory, ourhome, json, manager, () -> LocalDate.of(2026, 12, 18));
-		when(mapper.insertItemChange(any())).thenAnswer(call -> { changes.add(new HashMap<>(call.getArgument(0))); return 1; });
+		when(mapper.insertItemChange(any())).thenAnswer(call -> {
+			Map<String, Object> p = call.getArgument(0);
+			p.put("change_id", (long) changes.size() + 1);
+			changes.add(new HashMap<>(p));
+			return 1;
+		});
+		when(mapper.finishItemChange(any())).thenAnswer(call -> {
+			Map<String, Object> p = call.getArgument(0);
+			changes.get(((Long) p.get("change_id")).intValue() - 1).putAll(p);
+			return 1;
+		});
+		when(mapper.applyItemChange(any())).thenReturn(1);
 	}
 
 	private void order(String supplier, String delivery) {
@@ -159,6 +170,63 @@ class OrderChangeServiceTest {
 		order("WELSTORY", "2026-12-17");
 		assertThrows(IllegalArgumentException.class, () -> service.change(body("2", "3")), "지난 납품일");
 		verify(mapper, never()).insertExchange(any());
+	}
+
+	private void welstoryReady() throws Exception {
+		order("WELSTORY", "2026-12-19");
+		when(mapper.lockItems(any())).thenReturn(List.of(item("1", "5", "ORDERED", "0")));
+		when(welstory.call(eq(OrderChangeService.WELSTORY_ORDER_LIST), any())).thenReturn(welstoryList("N"));
+	}
+
+	private JsonNode accepted() throws Exception {
+		return json.readTree("{\"dataBody\":{\"resCd\":\"S0000\",\"data\":[{\"clientOrdItem\":\"1\",\"resCd\":\"S0000\"}]}}");
+	}
+
+	/** 공급사가 받은 뒤 우리 저장이 실패해도 보내기 전에 남긴 UNKNOWN 이력이 있어 주문 대사가 풀 수 있다 */
+	@Test
+	void unknownHistoryExistsBeforeSendingAndSurvivesSaveFailure() throws Exception {
+		welstoryReady();
+		when(welstory.call(eq(OrderChangeService.WELSTORY_ORDER), any())).thenAnswer(call -> {
+			assertEquals("UNKNOWN", changes.get(0).get("change_status"), "보내기 전에 이력이 있어야 한다");
+			return accepted();
+		});
+		when(mapper.applyItemChange(any())).thenThrow(new IllegalStateException("db down"));
+		Map<String, Object> result = service.change(body("1", "3"));
+		assertEquals(1, result.get("unknown"));
+		assertTrue(result.get("message").toString().contains("주문 대사"));
+		assertEquals("UNKNOWN", changes.get(0).get("change_status"));
+		assertEquals(1, ((List<?>) result.get("lines")).size());
+	}
+
+	@Test
+	void itemWithUnresolvedChangeIsNotSentAgain() throws Exception {
+		welstoryReady();
+		when(mapper.unresolvedItems(any())).thenReturn(List.of("1"));
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.change(body("1", "3")));
+		assertTrue(e.getMessage().contains("주문 대사"));
+		verify(welstory, never()).call(any(), any());
+	}
+
+	/** 이중 클릭: 둘 다 첫 검증을 지나도 두 번째는 보내기 직전에 막힌다 */
+	@Test
+	void doubleClickIsStoppedRightBeforeSending() throws Exception {
+		welstoryReady();
+		when(mapper.unresolvedItems(any())).thenReturn(List.of(), List.of("1"));
+		assertThrows(IllegalArgumentException.class, () -> service.change(body("1", "3")));
+		verify(welstory, never()).call(eq(OrderChangeService.WELSTORY_ORDER), any());
+		verify(mapper, never()).insertExchange(any());
+		assertTrue(changes.isEmpty());
+	}
+
+	@Test
+	void acceptedChangeThatCannotBeAppliedStaysUnknown() throws Exception {
+		welstoryReady();
+		when(welstory.call(eq(OrderChangeService.WELSTORY_ORDER), any())).thenReturn(accepted());
+		when(mapper.applyItemChange(any())).thenReturn(0);
+		Map<String, Object> result = service.change(body("1", "3"));
+		assertEquals(0, result.get("applied"));
+		assertEquals(1, result.get("unknown"));
+		assertEquals("UNKNOWN", changes.get(0).get("change_status"));
 	}
 
 	@Test

@@ -39,12 +39,26 @@
       provider_result_code=#{supplier_result_code},provider_result_message=#{supplier_message},completed_at=NOW()
     WHERE supplier_id=#{supplier_id} AND correlation_id=#{correlation_id} AND operation_type='ORDER_CHANGE'
   </update>
-  <insert id="insertItemChange">
+  <!-- 보내기 직전에 UNKNOWN으로 먼저 남기고(2026-12-28) 응답을 받으면 finishItemChange로 채운다 -->
+  <insert id="insertItemChange" useGeneratedKeys="true" keyProperty="change_id" keyColumn="change_id">
     INSERT INTO tb_account_purchase_order_item_change
       (purchase_order_id,client_ord_item,account_id,change_type,before_qty,after_qty,order_unit,change_status,supplier_result_code,supplier_message,correlation_id,user_id)
     VALUES(#{purchase_order_id},#{client_ord_item},#{account_id},#{change_type},#{before_qty},#{after_qty},#{order_unit},#{change_status},
       #{supplier_result_code},LEFT(#{supplier_message},500),#{correlation_id},NULLIF(#{user_id},''))
   </insert>
+  <!-- 결과를 받지 못한 응답(UNKNOWN)은 그 사이 주문 대사가 확정한 값을 덮지 않는다 -->
+  <update id="finishItemChange">
+    UPDATE tb_account_purchase_order_item_change
+       SET change_status=#{change_status},supplier_result_code=#{supplier_result_code},supplier_message=LEFT(#{supplier_message},500)
+     WHERE change_id=#{change_id} <if test="change_status=='UNKNOWN'">AND change_status='UNKNOWN'</if>
+  </update>
+  <!-- 결과를 아직 모르는 변경이 있는 품목(품목마다 가장 최근 변경이 UNKNOWN — 주문 대사 pendingItemChanges와 같은 기준) -->
+  <select id="unresolvedItems" resultType="string">
+    SELECT c.client_ord_item FROM tb_account_purchase_order_item_change c
+     WHERE c.account_id=#{account_id} AND c.purchase_order_id=#{purchase_order_id} AND c.change_status='UNKNOWN'
+       AND NOT EXISTS (SELECT 1 FROM tb_account_purchase_order_item_change n
+                        WHERE n.purchase_order_id=c.purchase_order_id AND n.client_ord_item=c.client_ord_item AND n.change_id&gt;c.change_id)
+  </select>
   <select id="itemChanges" resultType="map">
     SELECT c.change_id,c.purchase_order_id,c.client_ord_item,c.change_type,c.before_qty,c.after_qty,c.order_unit,c.change_status,
            c.supplier_result_code,c.supplier_message,c.user_id,DATE_FORMAT(c.created_at,'%Y-%m-%d %H:%i') created_at,

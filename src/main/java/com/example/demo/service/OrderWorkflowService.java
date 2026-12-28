@@ -300,6 +300,9 @@ public class OrderWorkflowService {
 		Map<String, Object> p = mapper.order(input);
 		if (p == null)
 			throw new IllegalArgumentException("발주서를 찾을 수 없습니다.");
+		// 응답을 기다리는 변경을 '반영 안 됨'으로 잘못 확정하지 않게
+		if (mapper.sendingItemChanges(p) > 0)
+			throw new IllegalArgumentException("이 주문의 변경을 공급사에 보내는 중입니다. 2분쯤 뒤에 다시 대사해 주세요.");
 		if ("OURHOME".equals(p.get("supplier_code"))) {
             var rows = mapper.items(p);
             JsonNode response = ourhome.reconcile(p, rows);
@@ -409,6 +412,10 @@ public class OrderWorkflowService {
 				} else if (line.qty().compareTo(number(change.get("before_qty"))) == 0) {
 					verdict = "REJECTED";
 					message = "주문 대사 결과 공급사에 반영되지 않았습니다(변경 전 수량 그대로). 필요하면 다시 변경하세요.";
+				} else {
+					// 자동으로 정할 수 없다 — 이유만 남기고 UNKNOWN 유지
+					verdict = "UNKNOWN";
+					message = "공급사 수량(" + line.qty().stripTrailingZeros().toPlainString() + ")이 변경 전·후 수량과 모두 다릅니다. 공급사에 확인해 주세요.";
 				}
 			}
 			if (verdict == null)

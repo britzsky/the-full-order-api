@@ -37,6 +37,9 @@ public interface OrderWorkflowMapper {
 	/** 주문 대사(2026-12-21): 품목별 가장 최근 주문 변경이 응답 유실(UNKNOWN)인 것 */
 	List<Map<String, Object>> pendingItemChanges(Map<String, Object> params);
 
+	/** 지금 공급사에 보내는 중인 주문 변경 수 */
+	int sendingItemChanges(Map<String, Object> params);
+
 	int applyConfirmedItemChange(Map<String, Object> params);
 
 	int resolveItemChange(Map<String, Object> params);

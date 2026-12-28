@@ -162,6 +162,13 @@
                         WHERE n.purchase_order_id=c.purchase_order_id AND n.client_ord_item=c.client_ord_item AND n.change_id&gt;c.change_id)
      ORDER BY c.change_id
   </select>
+  <!-- 지금 공급사에 보내는 중인 주문 변경 수(응답 전). 서버가 꺼져 SENDING으로 남은 것은 2분 뒤부터 대사로 푼다 -->
+  <select id="sendingItemChanges" resultType="int">
+    SELECT COUNT(*) FROM tb_account_purchase_order_item_change c
+      JOIN tb_supplier_api_exchange e ON e.correlation_id=c.correlation_id AND e.operation_type='ORDER_CHANGE' AND e.exchange_status='SENDING'
+     WHERE c.account_id=#{account_id} AND c.purchase_order_id=#{purchase_order_id} AND c.change_status='UNKNOWN'
+       AND c.created_at&gt;DATE_SUB(NOW(),INTERVAL 2 MINUTE)
+  </select>
   <!-- 공급사에 반영된 것으로 확인된 변경을 품목에 적용(주문내역관리 applyItemChange와 같고, 앞선 대사로 UNKNOWN이 된 품목도 포함) -->
   <update id="applyConfirmedItemChange">
     UPDATE tb_account_purchase_order_item

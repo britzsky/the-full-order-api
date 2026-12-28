@@ -28,12 +28,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * 마감)하면 수정·삭제가 안 되므로 보내기 전에 주문목록 조회로 확인한다.</li>
  * <li>아워홈: 같은 주문 API(setOrderList)에 crud=U(수량)/D(삭제, 수량 "0"), ordKeyVal·ordSeq(아워홈 주문키)는 보내기 직전 주문목록 조회로 받는다.</li>
  * </ul>
- * 순서: 검증 → 송수신 로그(SENDING) 저장 → 공급사 호출 → 품목별 결과를 반영하고 변경 이력을 남긴다. 공급사가 받아들인 품목만 우리 수량을 바꾼다.
- * 응답을 받지 못하면(시간 초과 등) 우리 수량은 그대로 두고 UNKNOWN 이력만 남긴다 — 다시 보내기 전에 발주서에서 주문 대사로 확인한다.
+ * 순서: 검증 → 송수신 로그(SENDING)와 변경 이력(UNKNOWN) 저장 → 공급사 호출 → 이력에 품목별 결과를 채운다. 공급사가 받아들인 품목만 우리 수량을 바꾼다.
+ * 이력을 먼저 남기므로(2026-12-28) 응답을 못 받거나 그 뒤 저장이 실패해도 UNKNOWN이 남아 주문 대사가 반영 여부를 확정한다.
+ * UNKNOWN이 남은 품목은 다시 보내지 않는다(이중 클릭 포함) — 주문 대사로 먼저 확인한다.
  * 입고·결품·검수완료한 품목/발주서, 지난 납품일은 바꾸지 않는다.
  */
 @Service
 public class OrderChangeService {
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OrderChangeService.class);
 	static final String WELSTORY_ORDER = "/fdapi/service/payer-soldto-order";
 	static final String WELSTORY_ORDER_LIST = "/fdapi/service/payer-order-list";
 	private static final Set<String> CHANGEABLE_ORDERS = Set.of("ORDERED", "CONFIRMED", "PARTIAL_FAILED");
@@ -116,20 +118,65 @@ public class OrderChangeService {
 		exchange.put("supplier_id", plan.order.get("supplier_id"));
 		exchange.put("correlation_id", correlation);
 		exchange.put("request_payload", request.toString());
-		tx.executeWithoutResult(s -> mapper.insertExchange(exchange));
+		tx.executeWithoutResult(s -> reserve(key, requested, plan, exchange, user));
 		// 3) 공급사 호출
 		JsonNode response;
 		try {
 			response = plan.ourhome ? ourhome.submitOrder(request) : welstory.call(WELSTORY_ORDER, request);
 		} catch (RuntimeException e) {
 			String message = "공급사 응답을 확인하지 못했습니다. 다시 보내기 전에 발주서·입고 화면에서 '주문 대사'로 반영 여부를 확인하세요.";
-			record(plan, exchange, null, Map.of(), "UNKNOWN", message, user);
-			return result(plan, 0, 0, plan.lines.size(), message);
+			return recordSafely(plan, exchange, null, Map.of(), "UNKNOWN", message);
 		}
 		// 4) 품목별 결과
 		Map<String, LineResult> results = plan.ourhome ? ourhomeResults(plan, response) : welstoryResults(plan, response);
 		String top = plan.ourhome ? response.path("rtnMsg").asText("") : response.path("dataBody").path("resMsg").asText("");
-		return record(plan, exchange, response, results, null, top, user);
+		return recordSafely(plan, exchange, response, results, null, top);
+	}
+
+	/** 보내기 직전: 다시 잠그고 그 사이 바뀐 것이 없는지 확인한 뒤 송수신 로그와 UNKNOWN 이력을 남긴다. 같은 품목의 두 번째 요청은 여기서 막힌다 */
+	private void reserve(Map<String, Object> key, JsonNode requested, Plan plan, Map<String, Object> exchange, String user) {
+		Plan now = plan(key, requested);
+		boolean same = now.lines.size() == plan.lines.size();
+		for (int i = 0; same && i < plan.lines.size(); i++)
+			same = now.lines.get(i).no.equals(plan.lines.get(i).no) && now.lines.get(i).before.compareTo(plan.lines.get(i).before) == 0;
+		if (!same)
+			throw new IllegalArgumentException("그 사이 주문이 바뀌었습니다. 다시 조회한 뒤 변경해 주세요.");
+		mapper.insertExchange(exchange);
+		for (Line line : plan.lines) {
+			Map<String, Object> p = changeRow(plan, line);
+			p.put("change_status", "UNKNOWN");
+			p.put("supplier_result_code", null);
+			p.put("supplier_message", "공급사 결과를 아직 확인하지 못했습니다. 주문 대사로 확인하세요.");
+			p.put("correlation_id", exchange.get("correlation_id"));
+			p.put("user_id", user);
+			mapper.insertItemChange(p);
+			plan.changeIds.put(line.no, p.get("change_id"));
+		}
+	}
+
+	private static Map<String, Object> changeRow(Plan plan, Line line) {
+		Map<String, Object> p = new HashMap<>();
+		p.put("purchase_order_id", plan.order.get("purchase_order_id"));
+		p.put("client_ord_item", line.no);
+		p.put("account_id", plan.order.get("account_id"));
+		p.put("change_type", line.type);
+		p.put("before_qty", line.before);
+		p.put("after_qty", line.after);
+		p.put("order_unit", text(line.item.get("order_unit")));
+		return p;
+	}
+
+	/** 보낸 뒤 저장이 실패해도 오류로 끝내지 않는다 — 공급사에는 반영됐을 수 있으므로 '확인 필요'로 알리고 먼저 남긴 UNKNOWN 이력을 대사가 푼다 */
+	private Map<String, Object> recordSafely(Plan plan, Map<String, Object> exchange, JsonNode response, Map<String, LineResult> results,
+			String forced, String topMessage) {
+		try {
+			return record(plan, exchange, response, results, forced, topMessage);
+		} catch (RuntimeException e) {
+			log.warn("주문 변경 결과 저장 실패 purchase_order_id={} correlation={}: {}", plan.order.get("purchase_order_id"),
+					exchange.get("correlation_id"), e.toString());
+			String message = "공급사에 보냈지만 결과를 저장하지 못했습니다. 다시 보내지 말고 발주서·입고 화면에서 '주문 대사'로 확인하세요.";
+			return withLines(plan, result(plan, 0, 0, plan.lines.size(), message), line -> new LineResult("UNKNOWN", "", message));
+		}
 	}
 
 	/** 바꿀 수 없는 발주서면 그 이유(화면에 회색으로 보여 준다) */
@@ -162,6 +209,7 @@ public class OrderChangeService {
 		Map<String, Map<String, Object>> items = new LinkedHashMap<>();
 		for (Map<String, Object> item : mapper.lockItems(key))
 			items.put(text(item.get("client_ord_item")), item);
+		Set<String> unresolved = new java.util.HashSet<>(mapper.unresolvedItems(key));
 		List<Line> lines = new ArrayList<>();
 		Set<String> seen = new java.util.HashSet<>();
 		for (JsonNode change : requested) {
@@ -174,6 +222,8 @@ public class OrderChangeService {
 					|| OrderWorkflowService.number(item.get("received_order_qty")).signum() > 0
 					|| OrderWorkflowService.number(item.get("shortage_order_qty")).signum() > 0)
 				throw new IllegalArgumentException(name + ": 입고·결품·취소한 품목은 바꿀 수 없습니다.");
+			if (unresolved.contains(no))
+				throw new IllegalArgumentException(name + ": 앞서 보낸 변경의 결과를 아직 확인하지 못했습니다. 잠시 뒤 발주서·입고 화면에서 '주문 대사'를 먼저 해 주세요.");
 			BigDecimal before = OrderWorkflowService.number(item.get("order_qty"));
 			BigDecimal after;
 			try {
@@ -191,7 +241,7 @@ public class OrderChangeService {
 		}
 		if (lines.isEmpty())
 			throw new IllegalArgumentException("바뀐 수량이 없습니다.");
-		return new Plan(order, lines, "OURHOME".equals(order.get("supplier_code")));
+		return new Plan(order, lines, "OURHOME".equals(order.get("supplier_code")), new HashMap<>());
 	}
 
 	/** 발주 당시 상품 조건(최소수량·발주배수·소수 허용)으로 새 수량을 확인한다 */
@@ -325,36 +375,29 @@ public class OrderChangeService {
 		return results;
 	}
 
-	/** 결과를 품목·발주서·이력·송수신 로그에 남긴다. forced가 있으면 모든 줄을 그 상태로(응답 없음) */
+	/** 결과를 품목·발주서·이력·송수신 로그에 채운다. forced가 있으면 모든 줄을 그 상태로(응답 없음) */
 	private Map<String, Object> record(Plan plan, Map<String, Object> exchange, JsonNode response, Map<String, LineResult> results,
-			String forced, String topMessage, String user) {
+			String forced, String topMessage) {
 		int[] counts = new int[3]; // applied, rejected, unknown
+		Map<String, LineResult> saved = new HashMap<>();
 		tx.executeWithoutResult(s -> {
 			mapper.lockOrder(plan.key());
 			for (Line line : plan.lines) {
 				LineResult r = forced != null ? new LineResult(forced, "", topMessage) : results.getOrDefault(line.no,
 						new LineResult("UNKNOWN", "", "공급사 처리 결과를 확인하지 못했습니다."));
-				Map<String, Object> p = new HashMap<>();
-				p.put("purchase_order_id", plan.order.get("purchase_order_id"));
-				p.put("client_ord_item", line.no);
-				p.put("account_id", plan.order.get("account_id"));
-				p.put("change_type", line.type);
-				p.put("before_qty", line.before);
-				p.put("after_qty", line.after);
-				p.put("order_unit", text(line.item.get("order_unit")));
-				p.put("change_status", r.status);
+				Map<String, Object> p = changeRow(plan, line);
+				p.put("change_id", plan.changeIds.get(line.no));
 				p.put("supplier_result_code", r.code);
 				p.put("supplier_message", r.message.isBlank() ? null : r.message);
-				p.put("correlation_id", exchange.get("correlation_id"));
-				p.put("user_id", user);
-				if ("APPLIED".equals(r.status)) {
-					mapper.applyItemChange(p);
-					counts[0]++;
-				} else if ("REJECTED".equals(r.status))
-					counts[1]++;
-				else
-					counts[2]++;
-				mapper.insertItemChange(p);
+				// 보내는 사이 우리 품목이 입고·대사로 바뀌어 적용하지 못하면 반영됐다고 하지 않고 대사에 맡긴다
+				if ("APPLIED".equals(r.status) && mapper.applyItemChange(p) == 0) {
+					r = new LineResult("UNKNOWN", r.code, "공급사는 받았지만 그 사이 우리 발주 품목 상태가 바뀌어 적용하지 못했습니다. 주문 대사로 확인하세요.");
+					p.put("supplier_message", r.message);
+				}
+				p.put("change_status", r.status);
+				counts["APPLIED".equals(r.status) ? 0 : "REJECTED".equals(r.status) ? 1 : 2]++;
+				mapper.finishItemChange(p);
+				saved.put(line.no, r);
 			}
 			if (counts[0] > 0)
 				mapper.refreshOrder(plan.key());
@@ -366,11 +409,15 @@ public class OrderChangeService {
 			mapper.finishExchange(exchange);
 		});
 		String message = counts[1] == 0 && counts[2] == 0 ? "공급사에 반영했습니다." : forced != null ? topMessage
-				: counts[0] > 0 ? "일부만 반영됐습니다. 품목별 결과를 확인하세요." : "공급사가 받아들이지 않았습니다. 품목별 결과를 확인하세요.";
-		Map<String, Object> out = result(plan, counts[0], counts[1], counts[2], message);
+				: counts[0] > 0 ? "일부만 반영됐습니다. 품목별 결과를 확인하세요."
+				: counts[2] > 0 ? "결과를 확인하지 못한 품목이 있습니다. 주문 대사로 확인하세요." : "공급사가 받아들이지 않았습니다. 품목별 결과를 확인하세요.";
+		return withLines(plan, result(plan, counts[0], counts[1], counts[2], message), line -> saved.get(line.no));
+	}
+
+	private static Map<String, Object> withLines(Plan plan, Map<String, Object> out, java.util.function.Function<Line, LineResult> results) {
 		List<Map<String, Object>> lines = new ArrayList<>();
 		for (Line line : plan.lines) {
-			LineResult r = forced != null ? new LineResult(forced, "", topMessage) : results.getOrDefault(line.no, new LineResult("UNKNOWN", "", ""));
+			LineResult r = results.apply(line);
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("client_ord_item", line.no);
 			row.put("product_name", line.name);
@@ -416,7 +463,8 @@ public class OrderChangeService {
 	record LineResult(String status, String code, String message) {
 	}
 
-	record Plan(Map<String, Object> order, List<Line> lines, boolean ourhome) {
+	/** changeIds: 보내기 전에 남긴 변경 이력(품목 순번 → change_id) */
+	record Plan(Map<String, Object> order, List<Line> lines, boolean ourhome, Map<String, Object> changeIds) {
 		Map<String, Object> key() {
 			Map<String, Object> key = new HashMap<>();
 			key.put("account_id", order.get("account_id"));

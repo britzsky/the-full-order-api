@@ -23,7 +23,14 @@ public interface OrderChangeMapper {
 
 	int finishExchange(Map<String, Object> p);
 
+	/** 변경 이력을 남기고 p에 change_id를 채운다 */
 	int insertItemChange(Map<String, Object> p);
+
+	/** 보내기 전에 남긴 이력에 공급사 결과를 채운다 */
+	int finishItemChange(Map<String, Object> p);
+
+	/** 결과를 아직 모르는 변경이 있는 품목 순번 */
+	List<String> unresolvedItems(Map<String, Object> p);
 
 	/** 발주서들의 품목 변경 이력(최근 것 먼저) */
 	List<Map<String, Object>> itemChanges(Map<String, Object> p);

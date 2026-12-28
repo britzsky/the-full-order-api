@@ -254,7 +254,8 @@ class OrderWorkflowServiceTest {
         when(mapper.items(anyMap())).thenReturn(List.of(item(2)));
         welstoryLookup("{\"clientOrd\":\"C1\",\"clientOrdItem\":\"1\",\"itemCode\":\"1000000001\",\"ordQty\":\"5\",\"resCd\":\"S0000\"}");
         service.reconcile(Map.of("account_id","ACCOUNT","purchase_order_id","po"));
-        verify(mapper,never()).resolveItemChange(anyMap());
+        verify(mapper).resolveItemChange(argThat(c->"UNKNOWN".equals(c.get("change_status"))&&c.get("supplier_message").toString().contains("공급사에 확인")));
+        verify(mapper,never()).applyConfirmedItemChange(anyMap());
         verify(mapper).updateItem(argThat(i->"UNKNOWN".equals(i.get("item_status"))));
     }
     @Test void lostCancelThatTheSupplierDeletedCancelsTheItem() throws Exception {
@@ -285,6 +286,12 @@ class OrderWorkflowServiceTest {
         verify(mapper).applyConfirmedItemChange(argThat(c->"CANCEL".equals(c.get("change_type"))));
         verify(ourhome,times(1)).reconcile(anyMap(),anyList());
         verify(ourhome).renormalize(any(),anyMap(),anyList());
+    }
+    @Test void reconcileWaitsWhileAChangeIsBeingSent() {
+        welstoryOrder();
+        when(mapper.sendingItemChanges(anyMap())).thenReturn(1);
+        assertThatThrownBy(()->service.reconcile(Map.of("account_id","ACCOUNT","purchase_order_id","po"))).hasMessageContaining("보내는 중");
+        verify(mapper,never()).resolveItemChange(anyMap());
     }
     @Test void recentOurhomeUnknownOrderIsNotClosedByEmptyLookup() {
         Map<String,Object> recent=new HashMap<>(Map.of("status","UNKNOWN"));
