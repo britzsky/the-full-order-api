@@ -28,6 +28,15 @@ public interface PurchaseHistoryMapper {
 
 	int saveHistorySync(Map<String, Object> params);
 
+	/** 받지 못한 날(yyyy-MM-dd) — 밤마다 이 날만 다시 받는다(2026-12-28) */
+	List<String> historyFailedDays(Map<String, Object> params);
+
+	/** 실패한 날과 이유를 적는다. 이미 있으면 이유·시도 횟수만 새로 */
+	int saveHistoryFailedDay(Map<String, Object> params);
+
+	/** 받은 날(days)을 실패일에서 지운다 */
+	int clearHistoryFailedDays(Map<String, Object> params);
+
 	/** 우리 발주서(외부 주문번호 = client_ord)가 있는 주문인지. 있으면 발주서 입고 흐름이 맡으므로 이력으로 넣지 않는다 */
 	int purchaseOrderCount(Map<String, Object> params);
 

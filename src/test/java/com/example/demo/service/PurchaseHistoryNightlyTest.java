@@ -71,7 +71,77 @@ class PurchaseHistoryNightlyTest {
 	}
 
 	@Test
-	void failedDayStopsRecordedProgressThereForRetryNextNight() throws Exception {
+	void failedDayIsKeptWithReasonAndProgressMovesOn() throws Exception {
+		LocalDate bad = start.plusDays(4);
+		when(mapper.historySyncTargets()).thenReturn(List.of(target("A", "S1", null)));
+		failOn(bad);
+
+		var result = service.runNightly(LocalDateTime.now().plusHours(1));
+
+		assertThat(result).containsEntry("with_errors", 1);
+		assertThat((List<?>) result.get("failures")).singleElement().asString().contains("E5006").contains("S1").contains(bad.toString());
+		verify(mapper).saveHistoryFailedDay(argThat(p -> bad.toString().equals(p.get("failed_date"))
+				&& p.get("error_message").toString().contains("E5006") && "S1".equals(p.get("external_site_code"))));
+		verify(mapper).clearHistoryFailedDays(argThat(p -> !((List<?>) p.get("days")).contains(bad.toString())
+				&& ((List<?>) p.get("days")).size() == 9));
+		verify(mapper).saveHistorySync(argThat(p -> today.toString().equals(p.get("synced_through"))
+				&& "DONE_WITH_ERRORS".equals(p.get("status")) && Boolean.TRUE.equals(p.get("failed"))
+				&& p.get("message").toString().contains(bad + " 웰스토리 E5006")));
+	}
+
+	/** 다음 밤: 석 달 치가 아니라 최근 며칠 + 실패했던 날만 받는다 */
+	@Test
+	void nextNightRequestsOnlyRecentDaysAndFailedDays() throws Exception {
+		LocalDate bad = start.plusDays(1);
+		when(mapper.historySyncTargets()).thenReturn(List.of(target("A", "S1", today.minusDays(1).toString())));
+		when(mapper.historySyncedThrough(anyMap())).thenReturn(today.minusDays(1).toString());
+		// 겹치는 기간(오늘-2)의 실패일은 두 번 받지 않는다
+		when(mapper.historyFailedDays(anyMap())).thenReturn(List.of(bad.toString(), today.minusDays(2).toString()));
+		when(mapper.clearHistoryFailedDays(anyMap())).thenReturn(2);
+		when(welstory.call(anyString(), any())).thenReturn(noData());
+
+		var result = service.runNightly(LocalDateTime.now().plusHours(1));
+
+		assertThat(requestedDays()).containsExactly("S1:" + basic(bad), "S1:" + basic(today.minusDays(3)), "S1:" + basic(today.minusDays(2)),
+				"S1:" + basic(today.minusDays(1)), "S1:" + basic(today));
+		assertThat(result).containsEntry("done", 1).containsEntry("recovered_days", 2).doesNotContainKey("failures");
+		verify(mapper).clearHistoryFailedDays(argThat(p -> ((List<?>) p.get("days")).contains(bad.toString())));
+	}
+
+	/** 다시 받은 옛 실패일이 또 실패해도 진행일은 뒤로 가거나 멈추지 않는다(실패일 기록이 안 될 때도) */
+	@Test
+	void oldFailedDayFailingAgainDoesNotHoldProgress() throws Exception {
+		LocalDate bad = start.plusDays(1);
+		when(mapper.historySyncTargets()).thenReturn(List.of(target("A", "S1", today.minusDays(1).toString())));
+		when(mapper.historySyncedThrough(anyMap())).thenReturn(today.minusDays(1).toString());
+		when(mapper.historyFailedDays(anyMap())).thenReturn(List.of(bad.toString()));
+		failOn(bad);
+		service.runNightly(LocalDateTime.now().plusHours(1));
+		verify(mapper).saveHistorySync(argThat(p -> today.toString().equals(p.get("synced_through"))));
+	}
+
+	@Test
+	void sameReasonIsGroupedAcrossSites() throws Exception {
+		LocalDate bad = start.plusDays(4);
+		when(mapper.historySyncTargets()).thenReturn(List.of(target("A", "S1", null), target("B", "S2", null), target("C", "S3", null), target("D", "S4", null)));
+		failOn(bad);
+		var result = service.runNightly(LocalDateTime.now().plusHours(1));
+		assertThat((List<?>) result.get("failures")).singleElement().asString().contains("사업장 4곳").contains(bad.toString());
+		assertThat(result.keySet()).first().isEqualTo("failures");
+	}
+
+	void failOn(LocalDate bad) throws Exception {
+		JsonNode error = json.readTree("{\"dataBody\":{\"resCd\":\"E5006\",\"resMsg\":\"Empty or Null Value\"}}"), none = noData();
+		when(welstory.call(anyString(), any())).thenAnswer(inv -> {
+			JsonNode req = inv.getArgument(1);
+			return basic(bad).equals(req.path("dataHeader").path("reqDeliveryDate").asText()) ? error : none;
+		});
+	}
+
+	/** 실패일 표가 없는 등 적지 못하면 예전처럼 첫 실패일 앞에서 멈춰 다음 밤에 다시 받는다 */
+	@Test
+	void progressStopsBeforeFailedDayWhenItCannotBeRecorded() throws Exception {
+		when(mapper.saveHistoryFailedDay(anyMap())).thenThrow(new IllegalStateException("table missing"));
 		LocalDate bad = start.plusDays(4);
 		when(mapper.historySyncTargets()).thenReturn(List.of(target("A", "S1", null)));
 		when(welstory.call(anyString(), any())).thenAnswer(inv -> {

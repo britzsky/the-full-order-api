@@ -47,6 +47,22 @@
     SELECT DATE_FORMAT(synced_through,'%Y-%m-%d') FROM tb_purchase_history_sync
      WHERE account_id=#{account_id} AND supplier_id=#{supplier_id} AND external_site_code=#{external_site_code}
   </select>
+  <!-- 받지 못한 날(2026-12-28): 진행일은 넘기고 밤마다 이 날만 다시 받는다. 받으면 지운다 -->
+  <select id="historyFailedDays" parameterType="map" resultType="string">
+    SELECT DATE_FORMAT(failed_date,'%Y-%m-%d') FROM tb_purchase_history_failed_day
+     WHERE account_id=#{account_id} AND supplier_id=#{supplier_id} AND external_site_code=#{external_site_code}
+     ORDER BY failed_date
+  </select>
+  <insert id="saveHistoryFailedDay" parameterType="map">
+    INSERT INTO tb_purchase_history_failed_day(account_id,supplier_id,external_site_code,failed_date,error_message,attempt_count,first_failed_at,last_failed_at)
+    VALUES(#{account_id},#{supplier_id},#{external_site_code},#{failed_date},#{error_message},1,NOW(),NOW())
+    ON DUPLICATE KEY UPDATE error_message=VALUES(error_message),attempt_count=attempt_count+1,last_failed_at=NOW()
+  </insert>
+  <delete id="clearHistoryFailedDays" parameterType="map">
+    DELETE FROM tb_purchase_history_failed_day
+     WHERE account_id=#{account_id} AND supplier_id=#{supplier_id} AND external_site_code=#{external_site_code}
+       AND failed_date IN <foreach collection="days" item="day" open="(" separator="," close=")">#{day}</foreach>
+  </delete>
   <!-- synced_through는 뒤로 가지 않는다(NULL이면 그대로). 실패하면 연속 실패 수를 올린다. -->
   <insert id="saveHistorySync" parameterType="map">
     INSERT INTO tb_purchase_history_sync

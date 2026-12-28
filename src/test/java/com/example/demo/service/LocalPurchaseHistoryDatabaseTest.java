@@ -68,6 +68,22 @@ class LocalPurchaseHistoryDatabaseTest {
 		assertThat(s.<Map<String, Object>>selectList(NS + "importSites", new HashMap<>(Map.of("account_id", "A1")))).hasSize(1);
 		assertThat((String) s.selectOne(NS + "inventoryStartDate", Map.of("account_id", "A1"))).isNull();
 
+		// 받지 못한 날(2026-12-28): 두 번 실패하면 이유·횟수만 갱신, 받은 날만 지운다
+		var siteKey = Map.<String, Object>of("account_id", "A1", "supplier_id", supplier, "external_site_code", "1000123");
+		for (String[] f : new String[][] { { "2026-10-31", "E1" }, { "2026-09-30", "E1" }, { "2026-09-30", "웰스토리 E5006 Empty or Null Value" } }) {
+			var day = new HashMap<String, Object>(siteKey);
+			day.put("failed_date", f[0]);
+			day.put("error_message", f[1]);
+			s.insert(NS + "saveHistoryFailedDay", day);
+		}
+		assertThat(s.<String>selectList(NS + "historyFailedDays", siteKey)).containsExactly("2026-09-30", "2026-10-31");
+		assertThat(jdbc.queryForMap("SELECT attempt_count,error_message FROM tb_purchase_history_failed_day WHERE failed_date='2026-09-30'"))
+				.containsEntry("attempt_count", 2).containsEntry("error_message", "웰스토리 E5006 Empty or Null Value");
+		var clear = new HashMap<String, Object>(siteKey);
+		clear.put("days", List.of("2026-09-29", "2026-09-30"));
+		assertThat(s.delete(NS + "clearHistoryFailedDays", clear)).isEqualTo(1);
+		assertThat(s.<String>selectList(NS + "historyFailedDays", siteKey)).containsExactly("2026-10-31");
+
 		// 단종 상품 등록(판매 중 아님)
 		var product = new HashMap<String, Object>(Map.of("supplier_id", supplier, "supplier_item_code", "111", "product_name", "양파 1KG/망",
 				"order_unit", "망", "base_qty", new BigDecimal("1000"), "base_unit", "g", "user_id", "T"));

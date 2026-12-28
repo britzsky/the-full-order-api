@@ -150,11 +150,11 @@ public class PurchaseHistoryImportService {
 						ourhomeSite = ourhome.requireSite(siteCode);
 					} catch (RuntimeException e) {
 						job.fail(supplier, siteCode, null, "아워홈 사업장 확인 실패: " + message(e));
-						job.doneSteps += job.days();
+						job.doneSteps += job.days().size();
 						continue;
 					}
 				}
-				for (LocalDate day = job.from; !day.isAfter(job.to); day = day.plusDays(1)) {
+				for (LocalDate day : job.days()) {
 					if (job.cancel) {
 						job.status = "STOPPED";
 						return;
@@ -165,6 +165,7 @@ public class PurchaseHistoryImportService {
 						List<Line> lines = "WELSTORY".equals(supplier) ? welstoryLines(job, site, day)
 								: ourhomeLines(job, site, ourhomeSite, day);
 						save(job, lines);
+						job.okDaysBySite.computeIfAbsent(siteCode, k -> new ArrayList<>()).add(day);
 					} catch (RuntimeException e) {
 						job.fail(supplier, siteCode, day, message(e));
 					}
@@ -208,8 +209,10 @@ public class PurchaseHistoryImportService {
 	}
 
 	/**
-	 * 작업이 끝나면 사업장별로 '빠짐없이 받은 마지막 날'(synced_through)을 남긴다. 화면에서 직접 돌린 가져오기도
+	 * 작업이 끝나면 사업장별로 '받은 마지막 날'(synced_through)을 남긴다. 화면에서 직접 돌린 가져오기도
 	 * 이미 받은 날(없으면 시작일)에 이어지는 범위면 반영한다. 중간에 멈춘·통째로 실패한 작업은 결과만 남긴다.
+	 * 실패한 날은 이유와 함께 tb_purchase_history_failed_day에 적고 진행일은 넘긴다(2026-12-28) — 밤마다 그 날만 다시 받고, 받으면 지운다.
+	 * 적지 못하면(표가 없는 등) 예전처럼 첫 실패일 앞에서 멈춘다 — 실패한 날이 조용히 빠지지 않게.
 	 */
 	void recordProgress(Job job) {
 		boolean completed = "DONE".equals(job.status) || "DONE_WITH_ERRORS".equals(job.status);
@@ -222,10 +225,15 @@ public class PurchaseHistoryImportService {
 				key.put("external_site_code", siteCode);
 				String saved = mapper.historySyncedThrough(key);
 				LocalDate needFrom = saved == null ? historyStart : LocalDate.parse(saved).plusDays(1);
-				LocalDate failed = job.firstFailureBySite.get(siteCode);
+				String siteFailure = job.siteFailures.get(siteCode);
+				Map<LocalDate, String> failedDays = job.failedDaysBySite.getOrDefault(siteCode, new TreeMap<>());
+				boolean failed = siteFailure != null || !failedDays.isEmpty();
+				job.recoveredDays += clearFailedDays(key, job.okDaysBySite.get(siteCode));
+				boolean kept = saveFailedDays(key, failedDays);
 				LocalDate through = null;
-				if (completed && !job.from.isAfter(needFrom)) {
-					LocalDate candidate = failed == null ? job.to : failed.minusDays(1);
+				if (completed && siteFailure == null && !job.from.isAfter(needFrom)) {
+					LocalDate firstFailed = failedDays.keySet().stream().filter(d -> !d.isBefore(job.from)).findFirst().orElse(null);
+					LocalDate candidate = kept || firstFailed == null ? job.to : firstFailed.minusDays(1);
 					if (!candidate.isBefore(job.from.minusDays(1)) && !candidate.isBefore(historyStart))
 						through = candidate;
 				}
@@ -237,13 +245,80 @@ public class PurchaseHistoryImportService {
 				p.put("started_at", job.startedAt);
 				p.put("finished_at", job.finishedAt);
 				p.put("status", job.status);
-				p.put("message", abbreviate(job.from + "~" + job.to + (failed == null ? " 완료" : " · " + failed + " 실패"), 500));
-				p.put("failed", failed != null || !completed);
+				p.put("message", abbreviate(job.from + "~" + job.to + (siteFailure != null ? " · " + siteFailure
+						: failedDays.isEmpty() ? completed ? " 완료" : " 중단" : " · 실패 " + failedDays.size() + "일: " + failedDays.entrySet().stream()
+								.map(e -> e.getKey() + " " + e.getValue()).collect(java.util.stream.Collectors.joining(", "))), 500));
+				p.put("failed", failed || !completed);
 				mapper.saveHistorySync(p);
 			} catch (RuntimeException e) {
 				log.warn("구매 이력 진행 기록 실패 account={} site={}: {}", job.accountId, site.get("external_site_code"), e.toString());
 			}
 		}
+	}
+
+	/** 실패한 날을 이유와 함께 적는다. 모두 적었으면 true */
+	private boolean saveFailedDays(Map<String, Object> key, Map<LocalDate, String> failedDays) {
+		try {
+			for (var e : failedDays.entrySet()) {
+				Map<String, Object> p = new HashMap<>(key);
+				p.put("failed_date", e.getKey().toString());
+				p.put("error_message", e.getValue());
+				mapper.saveHistoryFailedDay(p);
+			}
+			return true;
+		} catch (RuntimeException e) {
+			log.warn("구매 이력 실패일 기록 실패(진행일을 실패일 앞에서 멈춤) site={}: {}", key.get("external_site_code"), e.toString());
+			return false;
+		}
+	}
+
+	/** 이번에 받은 날을 실패일 기록에서 지운다. 지운 수(= 전에 실패했다가 이번에 받은 날) */
+	private int clearFailedDays(Map<String, Object> key, List<LocalDate> okDays) {
+		if (okDays == null || okDays.isEmpty())
+			return 0;
+		try {
+			Map<String, Object> p = new HashMap<>(key);
+			p.put("days", okDays.stream().map(LocalDate::toString).toList());
+			return mapper.clearHistoryFailedDays(p);
+		} catch (RuntimeException e) {
+			log.warn("구매 이력 실패일 정리 실패 site={}: {}", key.get("external_site_code"), e.toString());
+			return 0;
+		}
+	}
+
+	/** 다시 받을 실패일(from 전 것만 — from부터는 어차피 받는다) */
+	private List<LocalDate> retryDays(Map<String, Object> target, LocalDate from) {
+		try {
+			return mapper.historyFailedDays(target).stream().map(LocalDate::parse).filter(d -> d.isBefore(from)).toList();
+		} catch (RuntimeException e) {
+			log.warn("구매 이력 실패일 조회 실패 site={}: {}", target.get("external_site_code"), e.toString());
+			return List.of();
+		}
+	}
+
+	/** 밤 작업 실패를 이유별로 묶은 것(배치 실행 기록 요약용) */
+	private static final class FailureGroup {
+		final Set<String> sites = new TreeSet<>();
+		final Set<LocalDate> days = new TreeSet<>();
+
+		String text(String reason) {
+			String where = sites.isEmpty() ? "" : sites.size() <= 3 ? "사업장 " + String.join("·", sites) : "사업장 " + sites.size() + "곳";
+			String when = days.isEmpty() ? "" : days.stream().limit(10).map(LocalDate::toString).collect(java.util.stream.Collectors.joining(" "))
+					+ (days.size() > 10 ? " 외 " + (days.size() - 10) + "일" : "");
+			String detail = where + (where.isEmpty() || when.isEmpty() ? "" : ", ") + when;
+			return detail.isEmpty() ? reason : reason + " (" + detail + ")";
+		}
+	}
+
+	private static void collectFailures(Job job, String site, Map<String, FailureGroup> groups) {
+		job.failedDaysBySite.getOrDefault(site, new TreeMap<>()).forEach((day, reason) -> {
+			FailureGroup g = groups.computeIfAbsent(reason, k -> new FailureGroup());
+			g.sites.add(site);
+			g.days.add(day);
+		});
+		String whole = job.siteFailures.get(site) != null ? job.siteFailures.get(site) : job.jobFailure;
+		if (whole != null)
+			groups.computeIfAbsent(whole, k -> new FailureGroup()).sites.add(site);
 	}
 
 	/** 이 거래처의 가져오기가 진행 중인지(화면·밤 작업 겹치지 않게) */
@@ -253,12 +328,13 @@ public class PurchaseHistoryImportService {
 
 	/**
 	 * 매일 밤(기본 22:00 서울) 모든 거래처의 연결된 사업장 구매 이력을 받는다. 사업장마다 받은 적 없으면 historyStart부터,
-	 * 받았으면 마지막 날 NIGHTLY_OVERLAP_DAYS일 전부터 오늘까지(한 번에 MAX_DAYS일). 공급사 부담 때문에 화면 작업과 같은
+	 * 받았으면 마지막 날 NIGHTLY_OVERLAP_DAYS일 전부터 오늘까지(한 번에 MAX_DAYS일) + 전에 실패한 날. 공급사 부담 때문에 화면 작업과 같은
 	 * 한 줄 대기열에서 하나씩 돌고, stopAt이 지나면 남은 사업장은 다음 날 밤에 이어서 한다.
 	 */
 	public Map<String, Object> runNightly(LocalDateTime stopAt) {
 		LocalDate today = LocalDate.now(SEOUL);
-		int done = 0, skipped = 0, failed = 0, left = 0;
+		int done = 0, skipped = 0, failed = 0, left = 0, recovered = 0;
+		Map<String, FailureGroup> failures = new LinkedHashMap<>();
 		for (Map<String, Object> target : mapper.historySyncTargets()) {
 			if (LocalDateTime.now(SEOUL).isAfter(stopAt)) {
 				left++;
@@ -279,6 +355,7 @@ public class PurchaseHistoryImportService {
 			String start = mapper.inventoryStartDate(Map.of("account_id", accountId));
 			Job job = new Job(accountId, from, to, List.of(target), start == null ? null : LocalDate.parse(start), "SYSTEM");
 			job.nightly = true;
+			job.retryDays = retryDays(target, from);
 			jobs.put(job.id, job);
 			try {
 				executor.submit(() -> run(job)).get();
@@ -289,14 +366,21 @@ public class PurchaseHistoryImportService {
 			} catch (java.util.concurrent.ExecutionException e) {
 				log.warn("밤 구매 이력 실패 account={} site={}: {}", accountId, target.get("external_site_code"), e.toString());
 			}
+			recovered += job.recoveredDays;
 			if ("DONE".equals(job.status))
 				done++;
-			else
+			else {
 				failed++;
+				collectFailures(job, text(target.get("external_site_code")), failures);
+			}
 		}
 		Map<String, Object> result = new LinkedHashMap<>();
+		// 화면 요약 칸이 앞부분만 보이므로 실패 이유를 맨 앞에 둔다
+		if (!failures.isEmpty())
+			result.put("failures", failures.entrySet().stream().limit(15).map(e -> e.getValue().text(e.getKey())).toList());
 		result.put("done", done);
 		result.put("with_errors", failed);
+		result.put("recovered_days", recovered);
 		result.put("skipped", skipped);
 		result.put("left_for_next_night", left);
 		return result;
@@ -700,8 +784,16 @@ public class PurchaseHistoryImportService {
 		final Map<String, Map<String, Object>> products = new HashMap<>();
 		final Set<Long> billedOrderItems = Collections.synchronizedSet(new LinkedHashSet<>());
 		final List<Map<String, Object>> failures = Collections.synchronizedList(new ArrayList<>());
-		/** 사업장별 첫 실패일(사업장 자체 실패는 시작일) — 어디까지 빠짐없이 받았는지 기록용. failures는 50건까지만 남겨 따로 둔다. */
-		final Map<String, LocalDate> firstFailureBySite = new ConcurrentHashMap<>();
+		/** 사업장별 실패한 날과 이유 — 다시 받을 날 기록용. failures는 50건까지만 남겨 따로 둔다. */
+		final Map<String, TreeMap<LocalDate, String>> failedDaysBySite = new ConcurrentHashMap<>();
+		/** 사업장 자체 실패(날짜를 하나도 못 받음) 이유 */
+		final Map<String, String> siteFailures = new ConcurrentHashMap<>();
+		/** 사업장별 받은 날(내역이 없는 날 포함) */
+		final Map<String, List<LocalDate>> okDaysBySite = new ConcurrentHashMap<>();
+		/** from 전에 실패해 이번에 다시 받을 날(밤 작업) */
+		volatile List<LocalDate> retryDays = List.of();
+		volatile String jobFailure;
+		volatile int recoveredDays;
 		volatile boolean nightly;
 		volatile String status = "QUEUED", current;
 		volatile boolean cancel;
@@ -719,8 +811,12 @@ public class PurchaseHistoryImportService {
 			this.userId = userId;
 		}
 
-		int days() {
-			return (int) ChronoUnit.DAYS.between(from, to) + 1;
+		/** 받을 날: 다시 받을 실패일 + from~to */
+		List<LocalDate> days() {
+			List<LocalDate> days = new ArrayList<>(retryDays);
+			for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1))
+				days.add(day);
+			return days;
 		}
 
 		boolean active() {
@@ -733,8 +829,12 @@ public class PurchaseHistoryImportService {
 
 		void fail(String supplier, String site, LocalDate day, String message) {
 			failureCount++;
-			if (site != null)
-				firstFailureBySite.merge(site, day == null ? from : day, (a, b) -> a.isBefore(b) ? a : b);
+			if (site == null)
+				jobFailure = message;
+			else if (day == null)
+				siteFailures.put(site, message);
+			else
+				failedDaysBySite.computeIfAbsent(site, k -> new TreeMap<>()).put(day, message);
 			if (failures.size() >= MAX_FAILURES_KEPT)
 				return;
 			Map<String, Object> f = new LinkedHashMap<>();
@@ -756,7 +856,7 @@ public class PurchaseHistoryImportService {
 			m.put("nightly", nightly);
 			m.put("current", current);
 			m.put("site_count", sites.size());
-			m.put("total_steps", sites.size() * days());
+			m.put("total_steps", sites.size() * days().size());
 			m.put("done_steps", doneSteps);
 			m.put("saved_line_count", savedLines);
 			m.put("skipped_order_line_count", orderLines);
