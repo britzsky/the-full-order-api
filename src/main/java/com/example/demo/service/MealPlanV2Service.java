@@ -321,6 +321,11 @@ public class MealPlanV2Service {
 			throw new IllegalArgumentException("레시피 단위를 식재료 기준단위로 바꿀 수 없습니다: " + result.get("unit_problem_names")
 					+ " · 메뉴 레시피의 단위 확인 요망");
 		}
+		// 사용량이 0이면 저장은 되고 사용 확정에서 끼니 전체가 막히므로 여기서 알려 준다(2026-12-28).
+		if (integer(result.get("zero_usage_count")) > 0) {
+			throw new IllegalArgumentException("1인분 사용량이 0인 식재료가 있습니다: " + result.get("zero_usage_names")
+					+ " · 메뉴 레시피에서 사용량을 0보다 크게 입력해 주세요.");
+		}
 		// 단가 미등록·식단가 초과는 막지 않는다(2026-10-22 결정). 주간 정산(budgetSummary)에서 경고로 보여준다.
 	}
 

@@ -65,6 +65,13 @@ class MealPlanV2ServiceTest {
         assertThatThrownBy(()->service.saveCompletePlan(payload())).hasMessageContaining("요구르트").hasMessageContaining("완제품");
         verify(mapper,never()).insertRequirements(anyMap());
     }
+    /** 2026-12-28: 사용량 0은 사용 확정에서 끼니 전체를 막으므로 저장할 때 이름을 알려 주며 막는다 */
+    @Test void zeroUsageIngredientIsNamedAndBlocked() {
+        setup();
+        when(mapper.selectServiceCostValidation(anyMap())).thenReturn(Map.of("menu_count",1,"recipe_menu_count",1,"ingredient_count",2,"zero_usage_count",1,"zero_usage_names","고춧가루"));
+        assertThatThrownBy(()->service.saveCompletePlan(payload())).hasMessageContaining("고춧가루").hasMessageContaining("0보다 크게");
+        verify(mapper,never()).insertRequirements(anyMap());
+    }
     @Test void flaggedMenuWithoutRecipeIsSaved() {
         setup();
         when(mapper.selectServiceCostValidation(anyMap())).thenReturn(Map.of("menu_count",1,"recipe_menu_count",0,"ingredient_count",0,"missing_menu_count",0));

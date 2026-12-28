@@ -160,7 +160,8 @@ public class MealUsageService {
         for(var requirement:requirements) {
             Map<String,Object> p=new HashMap<>(s); p.putAll(requirement);
             BigDecimal remaining=n(requirement.get("qty_per_person")).multiply(servings);
-            if(remaining.signum()<=0) throw new IllegalArgumentException("식재료 사용량을 확인해주세요.");
+            if(remaining.signum()<=0) throw new IllegalArgumentException("1인분 사용량이 0인 식재료가 있습니다: "
+                +Objects.toString(requirement.get("ingredient_name"),Objects.toString(requirement.get("ingredient_id"),""))+" · 메뉴 레시피에서 사용량을 고친 뒤 다시 확정해주세요.");
             List<StockPortion> portions = new ArrayList<>();
             // Lock balances in stable order, then consume lots across products by receipt date.
             for(var balance:mapper.balances(p)) {

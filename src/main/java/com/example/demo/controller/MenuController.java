@@ -90,6 +90,7 @@ public class MenuController {
 	/*
 	 * part : 메뉴관리 method : MenuSave comment : 메뉴 저장
 	 */
+	@Transactional
 	@PostMapping(value = "/Menu/MenuSave", consumes = MediaType.APPLICATION_JSON_VALUE)
 	public String MenuSave(@RequestBody Map<String, Object> payload) {
 		List<Map<String, Object>> menuList = (List<Map<String, Object>>) payload.get("menus");
@@ -154,6 +155,13 @@ public class MenuController {
 		}
 
 		return obj.toString();
+	}
+
+	/** 입력 오류(사용량 0 등)는 이유를 화면에 보여 준다. 저장은 @Transactional이라 함께 되돌아간다 */
+	@org.springframework.web.bind.annotation.ExceptionHandler(IllegalArgumentException.class)
+	public org.springframework.http.ResponseEntity<Map<String, Object>> badRequest(IllegalArgumentException e) {
+		return org.springframework.http.ResponseEntity.badRequest()
+				.body(Map.of("code", 400, "message", e.getMessage() == null ? "입력값을 확인해 주세요." : e.getMessage()));
 	}
 
 	private List<Map<String, Object>> parseMapList(String json) throws JsonProcessingException {

@@ -68,6 +68,15 @@ class QuantityUnitsTest {
         assertThat((BigDecimal)row.get("qty_base")).isZero();
     }
 
+    @Test void zeroOrVanishingRecipeQuantityIsRejectedWithIngredientName() {
+        Map<String,Object> zero=new HashMap<>(Map.of("qty_num",0,"qty_unit","g","ingredient_name","고춧가루"));
+        assertThatThrownBy(()->QuantityUnits.recipe(zero,"g")).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("고춧가루").hasMessageContaining("0보다 크게");
+        Map<String,Object> tiny=new HashMap<>(Map.of("qty_num","0.4","qty_unit","g","ingredient_name_raw","후추"));
+        assertThatThrownBy(()->QuantityUnits.recipe(tiny,"kg")).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("후추").hasMessageContaining("kg");
+        QuantityUnits.recipe(tiny,"g");
+        assertThat((BigDecimal)tiny.get("qty_per_person")).isEqualByComparingTo("0.4");
+    }
+
     private static String first(String unit, String goodsz, String conv) {
         var packs = QuantityUnits.ourhomePacks(unit, goodsz, conv);
         return packs.stream().map(p -> p.quantity().stripTrailingZeros().toPlainString() + p.baseUnit()).reduce((a, b) -> a + "," + b).orElse("");

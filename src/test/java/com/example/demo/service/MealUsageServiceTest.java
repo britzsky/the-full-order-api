@@ -52,6 +52,12 @@ class MealUsageServiceTest {
         service.complete(input);
         assertThat(allocated).singleElement().satisfies(p -> assertThat(p).containsEntry("account_ingredient_product_id",9).containsEntry("inventory_lot_id",9));
     }
+    @Test void zeroUsageErrorNamesTheIngredient() {
+        setup();
+        when(mapper.requirements(anyMap())).thenReturn(List.of(new HashMap<>(Map.of("menu_id","M","ingredient_id","I","ingredient_name","고춧가루","qty_per_person",BigDecimal.ZERO,"base_unit","g"))));
+        assertThatThrownBy(()->service.complete(input)).hasMessageContaining("고춧가루");
+        verify(mapper,never()).insertUsage(anyMap());
+    }
     @Test void insufficientStockDoesNotMarkCompleted() {
         setup();balance.put("current_base_qty",BigDecimal.ZERO);
         assertThatThrownBy(()->service.complete(input)).hasMessageContaining("재고가 부족");

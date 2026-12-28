@@ -188,6 +188,9 @@ public final class QuantityUnits {
 		BigDecimal servings = new BigDecimal(String.valueOf(row.getOrDefault("recipe_yield_servings", 1)));
 		if (qty.signum() < 0 || servings.signum() <= 0)
 			throw new IllegalArgumentException("수량은 0 이상, 인분은 0보다 커야 합니다.");
+		// 사용량 0은 저장하지 않는다(2026-12-28): 식단은 저장되지만 사용 확정에서 그 끼니 전체가 막힌다
+		if (qty.signum() == 0)
+			throw new IllegalArgumentException(recipeName(row) + ": 1인분 사용량을 0보다 크게 입력해 주세요.");
 		row.put("base_unit", unit(base));
 		row.put("recipe_yield_servings", servings);
 		try {
@@ -200,5 +203,15 @@ public final class QuantityUnits {
 			row.put("qty_per_person", BigDecimal.ZERO);
 			row.put("review_flag", "1");
 		}
+		if ("0".equals(row.get("review_flag")) && ((BigDecimal) row.get("qty_per_person")).signum() == 0)
+			throw new IllegalArgumentException(recipeName(row) + ": 1인분 사용량이 너무 작아 " + unit(base)
+					+ " 단위로는 0이 됩니다(소수점 3자리까지). 사용량이나 식재료 기준단위를 확인해 주세요.");
+	}
+
+	private static String recipeName(Map<String, Object> row) {
+		for (String field : new String[] { "ingredient_name", "ingredient_name_raw", "ingredient_name_std", "ingredient_id" })
+			if (row.get(field) != null && !row.get(field).toString().isBlank())
+				return row.get(field).toString().trim();
+		return "식재료";
 	}
 }
